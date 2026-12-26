@@ -93,6 +93,20 @@ class VisualEvidence(unittest.TestCase):
         self.assertGreater(result.dark, .9)
         self.assertFalse(shop_evidence(panel(), exclude=(46, 30, 418, 274)).detected)
 
+    def test_large_item_detail_over_death_screen(self):
+        # The recap, shop and large tooltip merge into a single dark component.
+        im = Image.new("RGB", (640, 360), "#263242")
+        im.paste(panel("all").crop((46,30,418,274)), (74,49))
+        draw = ImageDraw.Draw(im)
+        draw.rectangle((0, 0, 79, 146), fill="#101923", outline="#b69b56")
+        draw.rectangle((374, 110, 612, 232), fill="#090c0f", outline="#b69b56")
+        for y in (137, 216):
+            draw.line((378, y, 606, y), fill="#b69b56")
+        result = shop_evidence(im)
+        self.assertTrue(result.detected, result)
+        self.assertLess(abs(result.box[0]-74)+abs(result.box[1]-49), 10)
+        self.assertLess(abs(result.box[2]-372), 15)
+
     def test_battle_death_and_ice_map(self):
         for im in (battlefield(), battlefield().convert("L").convert("RGB"),
                    Image.new("RGB", (640,360), "#bbdbff"), panel("blank")):
@@ -192,4 +206,3 @@ class ShopPolling(unittest.TestCase):
             self.assertIsNone(foreground_layout(sidebar=9, game=11))
             user.IsWindowVisible.return_value = False
             self.assertIsNone(foreground_layout(sidebar=9, game=11))
-

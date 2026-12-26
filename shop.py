@@ -56,6 +56,21 @@ def _panels(flat):
             yield x, y, w, h
 
 
+def _frames(lines):
+    # On a dark death screen the map, recap and a large item tooltip can all
+    # merge into one component. Match the shop's long top and bottom edges.
+    rows = cv2.morphologyEx(lines, cv2.MORPH_OPEN, np.ones((1, 161), np.uint8),
+                            borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    bars = sorted((cv2.boundingRect(c) for c in cv2.findContours(
+        rows, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]), key=lambda b: -b[2])[:16]
+    for x, y, w, t in bars:
+        for a, b, u, v in bars:
+            h = b+v//2-y-t//2
+            if (h >= 112 and 1.19 <= w/h <= 1.85 and abs(x-a) <= .1*w
+                    and abs(x+w-a-u) <= .11*w and t < 10 and v < 10):
+                yield max(x, a), y+t//2, min(x+w, a+u)-max(x, a), h
+
+
 def _score(box, valid, dark, flat, lines, art, tracking):
     x, y, w, h = box
     roi = np.s_[y:y+h, x:x+w]
@@ -91,7 +106,7 @@ def _score(box, valid, dark, flat, lines, art, tracking):
     outer = np.s_[max(0, y-10):y+h+10, max(0, x-10):x+w+10]
     outside = int(valid[outer].sum()) - count
     contrast = outside > 0 and smooth - (int(flat[outer].sum())-int(flat[roi].sum()))/outside > .15
-    keep = bool(tracking and opacity >= .39 and smooth >= .23
+    keep = bool(tracking and not table and opacity >= .39 and smooth >= .23
                 and (contrast or rail >= .23 or split >= .30))
     return Evidence(box, opacity, smooth, rail, split, icons, detected, keep)
 
@@ -114,7 +129,8 @@ def shop_evidence(image, previous=None, exclude=None):
     lines = ((gradient >= 13) & valid).astype(np.uint8)
     art = ((high > 96) & (high-low > 38) & valid).astype(np.uint8)
     art = cv2.morphologyEx(art, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-    candidates = set(_panels(flat))
+    frames = set(_frames(lines))
+    candidates = frames | set(_panels(flat))
     scores = []
     for box in candidates:
         nearby = False
@@ -126,8 +142,13 @@ def shop_evidence(image, previous=None, exclude=None):
         scores.append(_score(box, valid, dark, flat, lines, art, nearby))
     # Follow a newly located rectangle before falling back to the last
     # position, which may now be partly hidden by a tooltip or our own HUD.
-    best = max(scores, key=lambda s: (s.detected, s.keep, s.horizontal+s.vertical, s.flat),
-               default=Evidence())
+    def rank(s):
+        # Prefer a fitted frame, but not a small rectangle inside a larger
+        # confirmed shop (e.g. the borders of the three recommended cards).
+        width = s.box[2]
+        return s.detected, s.keep, width*(1.8 if s.box in frames else 1), s.horizontal+s.vertical
+
+    best = max(scores, key=rank, default=Evidence())
     if previous and previous not in candidates and not (best.detected or best.keep):
         old = _score(previous, valid, dark, flat, lines, art, True)
         if old.detected or old.keep or not best.box:
