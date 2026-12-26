@@ -13,6 +13,7 @@ import requests
 from PIL import Image, ImageGrab
 
 from data_engine import atomic_write
+from shop_capture import capture_rgb
 
 MODES = ("打开商店时自动显示", "局内常驻贴边", "仅手动快捷键")
 
@@ -31,6 +32,8 @@ class Evidence:
     icons: int = 0
     detected: bool = False
     keep: bool = False
+    scoreboard: bool = False
+    strong: bool = False
 
 
 def _panels(flat):
@@ -71,7 +74,53 @@ def _frames(lines):
                 yield max(x, a), y+t//2, min(x+w, a+u)-max(x, a), h
 
 
-def _score(box, valid, dark, flat, lines, art, tracking):
+def _regular_rows(mask, min_height=1):
+    # Collapse thick strokes / item bands. Allow an extra header or footer.
+    idx = np.flatnonzero(mask)
+    if len(idx) < 4:
+        return False
+    groups = np.split(idx, np.flatnonzero(np.diff(idx) > 2)+1)
+    centers = [(group[0]+group[-1])/2 for group in groups if len(group) >= min_height]
+    h = len(mask)
+    for i in range(len(centers)-3):
+        if centers[i+3] < .55*h:
+            continue
+        steps = np.diff(centers[i:i+4])
+        if .11*h <= steps.mean() <= .23*h and np.ptp(steps) <= .045*h:
+            return True
+    return False
+
+
+def _scoreboard(lines, art, cols, rgb):
+    h, w = lines.shape
+    left, right = slice(int(.04*w), int(.48*w)), slice(int(.52*w), int(.96*w))
+    # Short runs survive interrupted player separators. Require matching
+    # heights on both sides, unlike an item grid ending at the build tree.
+    short = cv2.morphologyEx(lines, cv2.MORPH_OPEN, np.ones((1, int(.075*w)), np.uint8))
+
+    def paired(mask, fraction):
+        a = mask[:, left].mean(axis=1) >= fraction
+        b = mask[:, right].mean(axis=1) >= fraction
+        return a & b
+
+    separators = paired(short, .39)
+    items = paired(art, .105)
+    ruled = _regular_rows(separators)
+    equipped = _regular_rows(items, max(3, h//40))
+    if not (ruled or equipped):
+        return False
+    # Symmetric team headers can be dim or entirely absent. Also accept
+    # a centre divider / gutter or both independent repeating structures.
+    head = rgb[:h//4].astype(np.int16)
+    tint = head[:, :, 2] - head[:, :, 0]
+    teams = ((tint[:, left] > 48).mean(axis=1) > .3) & ((tint[:, right] < -48).mean(axis=1) > .3)
+    middle = slice(int(.48*w), int(.52*w))
+    axis = cols[:, middle].mean(axis=0).max() >= .47
+    gutter = (items.sum() >= .12*h and art[items, middle].mean() < .05)
+    return bool(teams.any() or axis or gutter or (ruled and equipped))
+
+
+def _score(box, valid, dark, flat, lines, art, rgb, tracking):
     x, y, w, h = box
     roi = np.s_[y:y+h, x:x+w]
     seen = valid[roi]
@@ -96,6 +145,8 @@ def _score(box, valid, dark, flat, lines, art, tracking):
     icons = sum(1 for contour in shapes for _, _, a, b in [cv2.boundingRect(contour)]
                 if .025*h <= min(a, b) and max(a, b) <= .24*h and .53 <= a/b <= 1.9
                 and cv2.contourArea(contour) > .22*a*b)
+    if not table and opacity >= .39 and smooth >= .23:
+        table = _scoreboard(local, art[roi], cols, rgb[roi])
     # Recommended cards and item sets need no vertical tree. Empty searches
     # need a strong tree + search bar on an otherwise very plain catalogue.
     catalogue = icons >= 3 or (split >= .54 and (icons >= 1 or smooth >= .68))
@@ -108,21 +159,33 @@ def _score(box, valid, dark, flat, lines, art, tracking):
     contrast = outside > 0 and smooth - (int(flat[outer].sum())-int(flat[roi].sum()))/outside > .15
     keep = bool(tracking and not table and opacity >= .39 and smooth >= .23
                 and (contrast or rail >= .23 or split >= .30))
-    return Evidence(box, opacity, smooth, rail, split, icons, detected, keep)
+    # Fast path needs a left-aligned search rail plus the off-centre tree
+    # divider or a card catalogue concentrated on the left.
+    top = rows[h//20:h//4]
+    search = (top[:, :int(.68*w)].sum(axis=1) >= .39*w) & (top[:, int(.73*w):].sum(axis=1) < .1*w)
+    tree = col_scores[int(.55*w):int(.76*w)].max() >= .5
+    cards = icons >= 3 and art[roi][:, :w//2].sum() > 2*art[roi][:, w//2:].sum()
+    strong = bool(detected and opacity >= .64 and smooth >= .40 and search.any() and (tree or cards))
+    return Evidence(box, opacity, smooth, rail, split, icons, detected, keep, bool(table), strong)
 
 
 def shop_evidence(image, previous=None, exclude=None):
     """Analyze a game client. Exclusion is a client-relative (left, top, right, bottom)."""
     rgb = cv2.resize(np.asarray(image)[:, :, :3], FRAME, interpolation=cv2.INTER_AREA)
+    return _analyze(rgb, previous, exclude, image.size)
+
+
+def _analyze(rgb, previous, exclude, size):
     valid = np.ones(rgb.shape[:2], bool)
     if exclude:
         l, t, r, b = exclude
-        sx, sy = FRAME[0]/image.width, FRAME[1]/image.height
+        sx, sy = FRAME[0]/size[0], FRAME[1]/size[1]
         valid[max(0, int(t*sy)-2):max(0, int(b*sy)+3),
               max(0, int(l*sx)-2):max(0, int(r*sx)+3)] = False
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    high = np.maximum.reduce(cv2.split(rgb))
-    low = np.minimum.reduce(cv2.split(rgb))
+    channels = cv2.split(rgb)
+    high = np.maximum.reduce(channels)
+    low = np.minimum.reduce(channels)
     dark = (gray < 69) & (high < 99) & valid
     gradient = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
     flat = dark & (gradient < 13)
@@ -140,7 +203,7 @@ def shop_evidence(image, previous=None, exclude=None):
             a, b, u, v = box
             nearby = (abs(a-x) < .45*w and abs(b-y) < .45*h
                       and .75*w <= u <= 1.3*w and .75*h <= v <= 1.3*h)
-        scores.append(_score(box, valid, dark, flat, lines, art, nearby))
+        scores.append(_score(box, valid, dark, flat, lines, art, rgb, nearby))
     # Follow a newly located rectangle before falling back to the last
     # position, which may now be partly hidden by a tooltip or our own HUD.
     def rank(s):
@@ -150,6 +213,21 @@ def shop_evidence(image, previous=None, exclude=None):
         return s.detected, s.keep, width*(1.8 if s.box in frames else 1), s.horizontal+s.vertical
 
     best = max(scores, key=rank, default=Evidence())
+    # Repeated borders inside the left-hand recommended cards can resemble
+    # a table. A centred scoreboard, even against a merged dark background,
+    # must veto any weaker rectangle inside or surrounding it.
+    table = max((s for s in scores if s.scoreboard), key=lambda s: s.box[2], default=None)
+    if table:
+        x, y, w, h = table.box
+
+        def in_catalogue(box):
+            if not box:
+                return False
+            a, b, u, v = box
+            return a <= x <= a+.16*u and x+w <= a+.75*u and b <= y and y+h <= b+v
+
+        if not (in_catalogue(previous) or ((best.detected or best.keep) and in_catalogue(best.box))):
+            return table
     # A moving HUD cuts holes in the component mask. Don't let those holes
     # drag our tracking box into a tooltip while the old panel still fits.
     covered = False
@@ -157,8 +235,8 @@ def shop_evidence(image, previous=None, exclude=None):
         x, y, w, h = previous
         covered = not valid[y:y+h, x:x+w].all()
     if previous and (not (best.detected or best.keep) or (covered and (best.box not in frames or not best.keep))):
-        old = _score(previous, valid, dark, flat, lines, art, True)
-        if old.detected or old.keep or not best.box:
+        old = _score(previous, valid, dark, flat, lines, art, rgb, True)
+        if old.detected or old.keep or old.scoreboard or not (best.detected or best.keep):
             return old
     return best
 
@@ -176,31 +254,43 @@ def sidebar_rect(hwnd):
 
 def capture_shop(layout, previous=None, exclude=None):
     x, y, w, h = layout.left, layout.top, layout.width, layout.height
-    image = ImageGrab.grab(bbox=(x, y, x+w, y+h), all_screens=True)
     if exclude:
         l, t, r, b = exclude
         exclude = l-x, t-y, r-x, b-y
-    return shop_evidence(image, previous, exclude)
+    try:
+        rgb = capture_rgb(x, y, w, h, FRAME)
+    except OSError:
+        image = ImageGrab.grab(bbox=(x, y, x+w, y+h), all_screens=True)
+        return shop_evidence(image, previous, exclude)
+    return _analyze(rgb, previous, exclude, (w, h))
+
+
+def tab_down():
+    return bool(ctypes.windll.user32.GetAsyncKeyState(0x09) & 0x8000)
 
 
 class Debounce:
     def __init__(self):
         self.open = False
-        self.streak = 0
+        self.streak = self.hard_misses = 0
         self.box = None
 
-    def feed(self, detected):
+    def feed(self, detected, *, strong=False, hard=False):
         self.streak = 0 if detected == self.open else self.streak + 1
-        if self.streak >= (5 if self.open else 2):
-            self.open, self.streak = bool(detected), 0
+        self.hard_misses = self.hard_misses + 1 if self.open and hard and not detected else 0
+        threshold = 5 if self.open else (1 if strong else 2)
+        if self.hard_misses >= 2 or self.streak >= threshold:
+            self.open = bool(detected)
+            self.streak = self.hard_misses = 0
         return self.open
 
     def observe(self, sample):
-        if self.feed(sample.detected or (self.open and sample.keep)):
-            if sample.detected or sample.keep:
-                self.box = sample.box
-        else:
+        present = sample.detected or (self.open and sample.keep)
+        hard = sample.scoreboard or sample.dark < .31 or sample.flat < .15
+        if not self.feed(present, strong=sample.strong, hard=hard):
             self.box = None
+        elif present:
+            self.box = sample.box
         return self.open
 
 

@@ -12,7 +12,7 @@ import zipfile
 from augment_scanner import Scanner, WinOCR, foreground_layout
 from bench_runtime import BenchRunner
 from post_game import FinishTracker, fetch_report
-from shop import Debounce, FOCUS_GRACE, FRAME, capture_shop, sidebar_rect
+from shop import Debounce, FOCUS_GRACE, FRAME, capture_shop, sidebar_rect, tab_down
 from data_engine import atomic_write
 from game_profiles import AUTO, MAYHEM, TFT_PROFILES, recognition_profile
 from game_version import client_version, installed_version
@@ -23,6 +23,7 @@ from windows_access import LOW_INTEGRITY_FIX, LOW_INTEGRITY_NOTICE, is_low_integ
 
 
 HISTORY_WORKERS = 3
+SHOP_ACTIVE = ("searching", "tracking", "moving", "tab")
 
 
 @dataclass(frozen=True)
@@ -199,9 +200,21 @@ class Runtime:
                 if api:
                     api.session.close()
 
+    def _set_shop(self, key):
+        if self.shop_open != key:
+            self.shop_open = key
+            self.events.put(("shop", key))
+
     def _reset_shop(self):
-        self.shop_open = self.shop_key = self.shop_lost_at = None
+        self._set_shop(None)
+        self.shop_key = self.shop_lost_at = None
         self.shop_detector = Debounce()
+
+    def _shop_tab(self):
+        # TAB can cover a confirmed shop. Forget only pending changes.
+        self.shop_lost_at = None
+        self.shop_detector.feed(self.shop_detector.open)
+        return "tab"
 
     def _poll_shop(self):
         state = self.client_state
@@ -225,6 +238,9 @@ class Runtime:
                 self._reset_shop()
                 self.shop_key = key
             d = self.shop_detector
+            # Recheck after capture in case TAB changed mid-frame.
+            if tab_down():
+                return self._shop_tab()
             exclude = sidebar_rect(sidebar)
             sample = capture_shop(front, d.box, exclude)
             # Don't count a frame grabbed during Alt+Tab, HUD movement or a
@@ -236,7 +252,9 @@ class Runtime:
                 return "moving"
             if foreground_layout(require_process=True, sidebar=sidebar, game=game) == front:
                 self.shop_lost_at = None
-                self.shop_open = key if d.observe(sample) else None
+                if tab_down():
+                    return self._shop_tab()
+                self._set_shop(key if d.observe(sample) else None)
                 self.shop_status = {"last_frame": {
                     "at": datetime.now().astimezone().isoformat(), "client": (front.width, front.height),
                     "normalized": FRAME, "masked": bool(exclude), **asdict(sample),
@@ -263,7 +281,8 @@ class Runtime:
             if self.detect_shop and (self.shop_open or not self.shop_history or
                                      reason != self.shop_history[-1]["reason"] or reason == "searching"):
                 self.shop_history = (*self.shop_history[-31:], self.shop_status)
-            self.done.wait(max(.03, .24 - (time.monotonic() - start)))
+            period = .10 if reason in SHOP_ACTIVE else .24
+            self.done.wait(max(.03, period - (time.monotonic() - start)))
 
     def _monitor(self):
         tracker = FinishTracker()

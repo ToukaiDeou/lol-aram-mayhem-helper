@@ -18,7 +18,7 @@ from cache_storage import version_parts
 from data_engine import DataStore, ROOT
 from tft_data import TFTStore
 
-VERSION = "v1.6.1"
+VERSION = "v1.6.2"
 APP = "LOL海克斯大乱斗助手"
 REPO = "ToukaiDeou/lol-aram-mayhem-helper"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"

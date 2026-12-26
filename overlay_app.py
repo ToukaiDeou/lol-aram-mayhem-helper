@@ -28,7 +28,7 @@ from game_profiles import (AUTO, MAYHEM, PROFILE_NAMES, TFT_DOUBLE, TFT_PROFILES
 from lcu_client import Player, State
 from mmr_estimator import BADGES, Estimate, team_summary
 from recommender import STYLE_ITEMS, rank_cards, recommend, short_reason
-from runtime import Runtime
+from runtime import Runtime, SHOP_ACTIVE
 from hud_ui import desktop
 from playstyles import AUTO_STYLE, playstyles
 import portable_update
@@ -1236,6 +1236,10 @@ class App:
                 break
             if msg[0] == "state":
                 self.accept_state(msg[1])
+            elif msg[0] == "shop":
+                # Coalesce stale changes against the latest match and layout.
+                if msg[1] == self.runtime.shop_open:
+                    self.next_shop_check = 0
             elif msg[0] == "report":
                 self.receive_report(msg[1])
             elif msg[0] == "hotkey" and msg[1] in self.hud_hotkeys:
@@ -1349,7 +1353,8 @@ class App:
             summary += "  ·  "+s.note
         if self.scan_status.get() != summary:
             self.scan_status.set(summary)
-        self.timer = self.root.after(40, self.tick)
+        active = self.runtime.detect_shop and self.runtime.shop_status.get("reason") in SHOP_ACTIVE
+        self.timer = self.root.after(12 if active else 40, self.tick)
 
     def save_diagnostic(self):
         try:

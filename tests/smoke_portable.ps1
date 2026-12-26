@@ -1,7 +1,8 @@
 ﻿param(
-    [string]$Archive = "$PSScriptRoot\..\dist\LOL海克斯大乱斗助手_便携版_v1.6.1.zip",
+    [string]$Archive = "$PSScriptRoot\..\dist\LOL海克斯大乱斗助手_便携版_v1.6.2.zip",
     [string]$BundleDirectory,
-    [int]$ExpectedIntegrity
+    [int]$ExpectedIntegrity,
+    [string]$FromArchive
 )
 $ErrorActionPreference = 'Stop'
 $TempRoot = (Resolve-Path -LiteralPath $env:TEMP).Path
@@ -56,15 +57,18 @@ try {
         $Bundle = (Resolve-Path -LiteralPath $BundleDirectory).Path
         $WorkingDirectory = $TempRoot
     } else {
-        Expand-Archive -LiteralPath $Archive -DestinationPath $Folder
+        $Initial = if ($FromArchive) { $FromArchive } else { $Archive }
+        Expand-Archive -LiteralPath $Initial -DestinationPath $Folder
         $Bundle = Join-Path $Folder $Name
         $WorkingDirectory = $Folder
     }
     if (!(Test-Path -LiteralPath (Join-Path $Bundle '便携版启动说明.txt') -PathType Leaf)) {
         throw 'Placement instructions are missing'
     }
+    $Expected = if ($FromArchive -and !$BundleDirectory) { 'v1.6.1' } else { 'v1.6.2' }
+    $Instructions = Join-Path $Bundle '便携版启动说明.txt'
     if (!(Test-Path -LiteralPath (Join-Path $Bundle 'PortableUpdate.exe') -PathType Leaf) -or
-        !(Select-String -LiteralPath (Join-Path $Bundle '便携版启动说明.txt') -SimpleMatch 'Version v1.6.1 |')) {
+        !(Get-Content -LiteralPath $Instructions -TotalCount 1).StartsWith("Version $Expected |")) {
         throw 'Wrong release or missing program updater'
     }
     foreach ($Updater in '更新海斗与云顶数据.bat', '更新海斗数据.bat', '更新数据.bat') {
@@ -128,9 +132,9 @@ try {
         throw 'Helper did not exit cleanly'
     }
     if (!$BundleDirectory) {
-        # Exercise a same-version upgrade on the isolated copy. Never run the
+        # Exercise the installed updater on the isolated copy. Never run the
         # installer against the supplied live directory or another user's EXE.
-        $Stage = Join-Path $Bundle '.upgrade-test0161'
+        $Stage = Join-Path $Bundle '.upgrade-test0162'
         Expand-Archive -LiteralPath $Archive -DestinationPath $Stage
         Copy-Item -LiteralPath (Join-Path $Bundle 'PortableUpdate.exe') -Destination $Stage
         $Start.FileName = Join-Path $Stage 'PortableUpdate.exe'
@@ -152,7 +156,10 @@ try {
             ![HudSmokeWindow]::PostMessage($Window, 16, 0, 0) -or !$Process.WaitForExit(20000)) {
             throw 'Restart or cleanup failed'
         }
-        'OK: portable program replacement, confirmed restart, staging cleanup and exit'
+        if (!(Get-Content -LiteralPath $Instructions -TotalCount 1).StartsWith('Version v1.6.2 |')) {
+            throw 'Updated release did not match the target'
+        }
+        "OK: $Expected -> v1.6.2 portable program replacement, confirmed restart, staging cleanup and exit"
     }
     "OK: Mayhem $($Manifest.patch) seq=$($Manifest.seq), $($Objects.Count) objects; TFT $($TFT.meta.season)/$($TFT.meta.patch), $($TFT.guides.Count) guides, $($TFT.augments.PSObject.Properties.Name.Count) augments; 2 verified caches; 3 updater names; system-only PATH; visible main window; bundled $($Python.ModuleName -join ', '); integrity $('0x{0:X}' -f $Integrity); exit=0"
 } finally {

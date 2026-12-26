@@ -90,7 +90,7 @@ class ShopTests(unittest.TestCase):
             def grab(bbox, all_screens):
                 self.assertEqual(bbox, (-w, 0, 0, h))
                 return image.resize((bbox[2]-bbox[0], bbox[3]-bbox[1]))
-            with patch("shop.ImageGrab.grab", side_effect=grab):
+            with patch("shop.capture_rgb", side_effect=OSError), patch("shop.ImageGrab.grab", side_effect=grab):
                 self.assertTrue(capture_shop(GameLayout(-w,0,w,h)).detected)
 
     def test_no_popup_for_blank_dark_hud_or_noise(self):
@@ -307,6 +307,18 @@ class HudIntegration(unittest.TestCase):
         app.cycle_style()
         app.accept_state(State("InProgress",2400,hero="12",game_id="second"))
         self.assertEqual(app.style_var.get(),AUTO_STYLE)
+
+    def test_shop_events_bypass_periodic_check(self):
+        app = self.app
+        front = GameLayout(0, 0, 2560, 1440)
+        with patch("overlay_app.foreground_layout", return_value=front):
+            app.accept_state(State("InProgress", 2400, hero="51", game_id="a"))
+            for key in (("a", front), None):
+                app.next_shop_check = float("inf")
+                app.runtime._set_shop(key)
+                app.root.after_cancel(app.timer)
+                app.tick()
+                self.assertEqual(app.shop.visible, bool(key))
 
     def test_shop_mode_and_foreground_gate(self):
         app = self.app
