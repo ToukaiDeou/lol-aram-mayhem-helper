@@ -12,7 +12,7 @@ import zipfile
 from augment_scanner import Scanner, WinOCR, foreground_layout
 from bench_runtime import BenchRunner
 from post_game import FinishTracker, fetch_report
-from shop import Debounce, capture_shop
+from shop import Debounce, FOCUS_GRACE, FRAME, capture_shop, sidebar_rect
 from data_engine import atomic_write
 from game_profiles import AUTO, MAYHEM, TFT_PROFILES, recognition_profile
 from game_version import client_version, installed_version
@@ -47,6 +47,13 @@ class Runtime:
         self.reports = queue.Queue()
         self.detect_shop = False
         self.shop_open = None
+        self.shop_windows = (None, None)
+        self.shop_ui = {}
+        self.shop_status = {"reason": "idle"}
+        self.shop_history = ()
+        self.shop_cards = False
+        self.shop_detector = Debounce()
+        self.shop_key = self.shop_lost_at = None
         self.history_finished = queue.Queue()
         self.done = threading.Event()
         self.bench = BenchRunner(self.events, self.done)
@@ -135,6 +142,7 @@ class Runtime:
             "mode.enabled": self.mode.enabled, "demo": bool(self.mode.demo_layout),
             "foreground_layout": asdict(layout) if layout else None, "status": self.feedback,
             "profile": mode.profile,
+            "shop": {**self.shop_status, **self.shop_ui, "recent": self.shop_history},
             "catalog": (self.tft.meta if is_tft and self.tft else
                         {key: self.data.manifest.get(key) for key in ("patch", "seq", "snapshot_at")}),
         }
@@ -191,25 +199,71 @@ class Runtime:
                 if api:
                     api.session.close()
 
+    def _reset_shop(self):
+        self.shop_open = self.shop_key = self.shop_lost_at = None
+        self.shop_detector = Debounce()
+
+    def _poll_shop(self):
+        state = self.client_state
+        if not self.detect_shop or self.selection in TFT_PROFILES or (
+                state.phase != "InProgress" or state.profile != MAYHEM):
+            self._reset_shop()
+            return "disabled"
+        if self.shop_cards:
+            self._reset_shop()
+            return "augment_selection"
+        if self.shop_key and self.shop_key[0] != state.match_key:
+            self._reset_shop()
+        sidebar, game = self.shop_windows
+        front = foreground_layout(require_process=True, sidebar=sidebar, game=game)
+        if front and front.standalone:
+            self._reset_shop()
+            return "standalone"
+        if front:
+            key = state.match_key, front
+            if self.shop_key != key:
+                self._reset_shop()
+                self.shop_key = key
+            d = self.shop_detector
+            exclude = sidebar_rect(sidebar)
+            sample = capture_shop(front, d.box, exclude)
+            # Don't count a frame grabbed during Alt+Tab, HUD movement or a
+            # transition to card selection as positive or negative evidence.
+            if self.shop_cards or not self.detect_shop or state.match_key != self.client_state.match_key:
+                self._reset_shop()
+                return "state_changed"
+            if (self.shop_windows != (sidebar, game) or sidebar_rect(sidebar) != exclude):
+                return "moving"
+            if foreground_layout(require_process=True, sidebar=sidebar, game=game) == front:
+                self.shop_lost_at = None
+                self.shop_open = key if d.observe(sample) else None
+                self.shop_status = {"last_frame": {
+                    "at": datetime.now().astimezone().isoformat(), "client": (front.width, front.height),
+                    "normalized": FRAME, "masked": bool(exclude), **asdict(sample),
+                    "open": d.open, "streak": d.streak}}
+                return "tracking" if d.open else "searching"
+        return self._shop_unavailable("focus")
+
+    def _shop_unavailable(self, reason):
+        now = time.monotonic()
+        if self.shop_lost_at is None:
+            self.shop_lost_at = now
+        if now - self.shop_lost_at >= FOCUS_GRACE:
+            self._reset_shop()
+        return reason + ("_grace" if self.shop_open else "")
+
     def _shop(self):
-        previous, detector = None, Debounce()
         while not self.done.is_set():
-            state = self.client_state
-            allowed = (self.detect_shop and self.selection not in TFT_PROFILES
-                       and state.phase == "InProgress" and state.profile == MAYHEM)
+            start = time.monotonic()
             try:
-                front = foreground_layout(require_process=True) if allowed else None
-                key = (state.match_key, front) if front and not front.standalone else None
-                if previous != key:
-                    previous, detector = key, Debounce()
-                    self.shop_open = None
-                if key:
-                    visible = detector.feed(capture_shop(front))
-                    self.shop_open = key if visible and foreground_layout(require_process=True) == front else None
-            except Exception:
-                self.shop_open = previous = None
-                detector = Debounce()
-            self.done.wait(.42 if allowed else .8)
+                reason = self._poll_shop()
+            except Exception as exc:
+                reason = self._shop_unavailable(type(exc).__name__)
+            self.shop_status = {**self.shop_status, "reason": reason, "open": bool(self.shop_open)}
+            if self.detect_shop and (self.shop_open or not self.shop_history or
+                                     reason != self.shop_history[-1]["reason"] or reason == "searching"):
+                self.shop_history = (*self.shop_history[-31:], self.shop_status)
+            self.done.wait(max(.03, .24 - (time.monotonic() - start)))
 
     def _monitor(self):
         tracker = FinishTracker()
@@ -363,6 +417,8 @@ class Runtime:
                     manual_deadline = time.monotonic()+3
                 previous = layout
                 delay = .20 if mode.enabled or mode.demo_layout else 1.
+                if not layout or is_tft:
+                    self.shop_cards = False
                 if layout:
                     captured = datetime.now().astimezone().isoformat()
                     failed = False
@@ -380,6 +436,7 @@ class Runtime:
                             reason = "未读到符文标题"
                         if generation != self.mode.generation:
                             continue
+                        self.shop_cards = not is_tft and bool(scanner.pending or scanner.visible)
                         self.feedback = reason
                         if event.kind != "WAIT":
                             self.events.put(("scan", generation, event.kind, layout, event.ids))
@@ -390,6 +447,7 @@ class Runtime:
                             if manual:
                                 delay = .12
                     except Exception as exc:
+                        self.shop_cards = False
                         failed = True
                         manual = False
                         self.events.put(("scan", generation, "CLEAR", layout, ()))

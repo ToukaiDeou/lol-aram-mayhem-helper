@@ -17,7 +17,7 @@ from PIL import Image, ImageTk
 from augment_scanner import GameLayout, enable_dpi, foreground_layout
 from bench_sniper import BenchConfig
 from bench_ui import BenchPanel
-from card_overlay import CardOverlay, set_passive, user32
+from card_overlay import CardOverlay, handle, set_passive, user32
 from data_engine import DataStore, atomic_write, resource_path
 from data_updates import UpdateSchedule, refresh_sources
 from demo_scene import DEMO_IDS, scene
@@ -30,7 +30,7 @@ from runtime import Runtime
 from hud_ui import desktop
 from playstyles import AUTO_STYLE, playstyles
 from post_game_ui import ScoreWindow, demo_report
-from shop import MODES
+from shop import FOCUS_GRACE, MODES
 from shop_ui import ShopWindow
 from tft_data import TFTStore
 from tft_guide import TFTGuide
@@ -210,7 +210,7 @@ class App:
         self.timed_report = tk.BooleanVar(value=timed)
         self.style_var = tk.StringVar(value=AUTO_STYLE)
         self.style_scope = self.shop_override = self.last_report = None
-        self.next_shop_check = 0
+        self.next_shop_check = self.shop_focus_until = 0
         self.shop = ShopWindow(self)
         self.score_window = ScoreWindow(self.root)
         self.hud_hotkeys = {}
@@ -755,26 +755,45 @@ class App:
     def sync_shop(self):
         auto = self.shop_mode.get() == MODES[0]
         allowed = self.shop_allowed()
-        self.runtime.detect_shop = allowed and auto
+        runtime = self.runtime
+        runtime.detect_shop = allowed and auto
+        sidebar, game = runtime.shop_windows
         bounds = None
+        grace = False
         if self.mode == "demo_shop":
             bounds = desktop(self.root)
         elif allowed and self.state.hero:
-            front = foreground_layout(require_process=True)
+            hwnd = user32.GetForegroundWindow()
+            front = foreground_layout(require_process=True, sidebar=sidebar, game=game)
             if front and not front.standalone:
-                detected = self.runtime.shop_open == (self.state.match_key, front)
+                if hwnd != sidebar and hwnd == user32.GetForegroundWindow():
+                    game = hwnd
+                self.shop_focus_until = time.monotonic() + FOCUS_GRACE
+                detected = runtime.shop_open == (self.state.match_key, front)
                 visible = detected if auto else self.shop_mode.get() == MODES[1]
+                # Alt+S pins a manual opening until explicitly dismissed. After
+                # dismissal wait for the shop to close before the next auto-show.
+                if auto and self.shop_override is False and not detected:
+                    self.shop_override = None
                 if self.shop_override is not None:
-                    if auto and self.shop_override == visible:
-                        self.shop_override = None
-                    else:
-                        visible = self.shop_override
+                    visible = self.shop_override
+                elif auto and (self.ids or runtime.shop_cards):
+                    visible = False
                 if visible:
                     bounds = (front.left, front.top, front.width, front.height)
+            elif (front is None and self.shop.visible and self.shop_override is not False
+                  and time.monotonic() < self.shop_focus_until and game
+                  and user32.IsWindowVisible(wintypes.HWND(game)) and not user32.IsIconic(wintypes.HWND(game))):
+                # Hold the existing surface briefly without raising it over another app.
+                grace = True
         if bounds and min(bounds[2:]) >= 320:
             self.shop.show(bounds)
-        else:
+            self.shop.ensure_topmost()
+        elif not grace:
             self.shop.hide()
+        runtime.shop_windows = (handle(self.shop.win).value, game) if self.shop.visible and allowed else (None, None)
+        runtime.shop_ui = {"mode": self.shop_mode.get(), "override": self.shop_override,
+                           "visible": self.shop.visible, "focus_grace": grace}
 
     def demo_shop(self):
         self.reset_mode("demo_shop")
@@ -953,6 +972,8 @@ class App:
         self.mode = mode
         self.shop.hide()
         self.shop_override = self.style_scope = None
+        self.runtime.shop_windows = (None, None)
+        self.shop_focus_until = 0
         self.runtime.detect_shop = False
         self.bench.sync()
         self.manual_hero = ""
@@ -1110,6 +1131,8 @@ class App:
             "Lobby", "None", "Matchmaking", "ReadyCheck", "EndOfGame", "PreEndOfGame", "WaitingForStats")
         changed = bool(match and self.last_match and match != self.last_match) or ended
         if changed:
+            self.shop_focus_until = 0
+            self.runtime.shop_windows = (None, None)
             self.shop_override = self.style_scope = None
             self.manual_hero = ""
             self.histories.clear()

@@ -1,7 +1,7 @@
 """Non-activating, clickable Tk surfaces measured in scaled client pixels."""
 import tkinter as tk
 from tkinter import font
-from card_overlay import (HWND_TOPMOST, SWP_NOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+from card_overlay import (HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
                           handle, style, user32)
 from tft_guide import work_area
 from ui_theme import BG_HEADER, BORDER_GOLD, FONT_FAMILY, TEXT_PRIMARY
@@ -68,6 +68,11 @@ class Hud:
             self.passive()
             self.visible = True
         user32.SetWindowPos(handle(self.win), HWND_TOPMOST, x, y, self.width, self.height, SWP_NOACTIVATE)
+
+    def ensure_topmost(self):
+        if self.visible:
+            user32.SetWindowPos(handle(self.win), HWND_TOPMOST, 0, 0, 0, 0,
+                                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE)
 
     def hide(self):
         if self.visible:

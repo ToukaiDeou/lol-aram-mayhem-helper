@@ -1,4 +1,7 @@
 """Shop visual evidence, debouncing and asynchronous official item artwork."""
+import ctypes
+from ctypes import wintypes
+from dataclasses import dataclass
 from io import BytesIO
 from queue import Queue, Empty
 import threading
@@ -14,44 +17,162 @@ from data_engine import atomic_write
 MODES = ("打开商店时自动显示", "局内常驻贴边", "仅手动快捷键")
 
 
+FRAME = (640, 360)
+FOCUS_GRACE = .75
+
+
+@dataclass(frozen=True)
+class Evidence:
+    box: tuple | None = None  # x, y, width, height in FRAME coordinates
+    dark: float = 0.
+    flat: float = 0.
+    horizontal: float = 0.
+    vertical: float = 0.
+    icons: int = 0
+    detected: bool = False
+    keep: bool = False
+
+
+def _panels(flat):
+    # Remove isolated pixels, then bridge text and thin seams between panes.
+    mask = cv2.morphologyEx(flat.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((11, 13), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        if w < 166 or h < 112 or cv2.contourArea(contour) < w*h*.42:
+            continue
+        # Dark terrain can touch the frame. Trim sparse projections before
+        # looking for the search bar, especially in a corner of the map.
+        panel = mask[y:y+h, x:x+w]
+        ys = np.flatnonzero(panel.mean(axis=1) >= .56)
+        xs = np.flatnonzero(panel.mean(axis=0) >= .59)
+        if len(ys) and len(xs):
+            ys = max(np.split(ys, np.flatnonzero(np.diff(ys) > h*.12)+1), key=len)
+            xs = max(np.split(xs, np.flatnonzero(np.diff(xs) > w*.12)+1), key=len)
+            x, y = x+int(xs[0]), y+int(ys[0])
+            w, h = int(np.ptp(xs))+1, int(np.ptp(ys))+1
+        if w >= 166 and h >= 112 and 1.06 <= w/h <= 2.18:
+            yield x, y, w, h
+
+
+def _score(box, valid, dark, flat, lines, art, tracking):
+    x, y, w, h = box
+    roi = np.s_[y:y+h, x:x+w]
+    seen = valid[roi]
+    count = int(seen.sum())
+    if count < .35*w*h:
+        return Evidence(box)
+    opacity = float(dark[roi].sum()/count)
+    smooth = float(flat[roi].sum()/count)
+    # Relative to the candidate, not to the monitor. Count straight runs only,
+    # so rows of text, terrain detail and item art cannot act as separators.
+    local = lines[roi]
+    rows = cv2.morphologyEx(local, cv2.MORPH_OPEN, np.ones((1, int(w*.35)), np.uint8))
+    cols = cv2.morphologyEx(local, cv2.MORPH_OPEN, np.ones((max(9, h//16), 1), np.uint8))
+    row_scores = rows.sum(axis=1) / np.maximum(w*.45, seen.sum(axis=1))
+    col_scores = cols.sum(axis=0) / np.maximum(h*.45, seen.sum(axis=0))
+    rail = float(row_scores[h//20:h//3].max())
+    split = float(col_scores[int(w*.43):int(w*.86)].max())
+    # Scoreboard rows span the whole table. Shop rows stop at the build tree.
+    bands = row_scores[h//4:9*h//10] > .70
+    table = np.count_nonzero(np.diff(bands.astype(np.int8)) == 1) >= 4
+    shapes, _ = cv2.findContours(art[roi], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    icons = sum(1 for contour in shapes for _, _, a, b in [cv2.boundingRect(contour)]
+                if .025*h <= min(a, b) and max(a, b) <= .24*h and .53 <= a/b <= 1.9
+                and cv2.contourArea(contour) > .22*a*b)
+    # Recommended cards and item sets need no vertical tree. Empty searches
+    # need a strong tree + search bar on an otherwise very plain catalogue.
+    catalogue = icons >= 3 or (split >= .54 and (icons >= 1 or smooth >= .68))
+    detected = bool(not table and opacity >= .48 and smooth >= .29 and rail >= .35 and catalogue)
+    # Only a previously confirmed panel (or its new position during a drag)
+    # can use the weaker evidence.
+    # Require some contrast with the surroundings even on a blank search page.
+    outer = np.s_[max(0, y-10):y+h+10, max(0, x-10):x+w+10]
+    outside = int(valid[outer].sum()) - count
+    contrast = outside > 0 and smooth - (int(flat[outer].sum())-int(flat[roi].sum()))/outside > .15
+    keep = bool(tracking and opacity >= .39 and smooth >= .23
+                and (contrast or rail >= .23 or split >= .30))
+    return Evidence(box, opacity, smooth, rail, split, icons, detected, keep)
+
+
+def shop_evidence(image, previous=None, exclude=None):
+    """Analyze a game client. Exclusion is a client-relative (left, top, right, bottom)."""
+    rgb = cv2.resize(np.asarray(image)[:, :, :3], FRAME, interpolation=cv2.INTER_AREA)
+    valid = np.ones(rgb.shape[:2], bool)
+    if exclude:
+        l, t, r, b = exclude
+        sx, sy = FRAME[0]/image.width, FRAME[1]/image.height
+        valid[max(0, int(t*sy)-2):max(0, int(b*sy)+3),
+              max(0, int(l*sx)-2):max(0, int(r*sx)+3)] = False
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    high = np.maximum.reduce(cv2.split(rgb))
+    low = np.minimum.reduce(cv2.split(rgb))
+    dark = (gray < 69) & (high < 99) & valid
+    gradient = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    flat = dark & (gradient < 13)
+    lines = ((gradient >= 13) & valid).astype(np.uint8)
+    art = ((high > 96) & (high-low > 38) & valid).astype(np.uint8)
+    art = cv2.morphologyEx(art, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    candidates = set(_panels(flat))
+    scores = []
+    for box in candidates:
+        nearby = False
+        if previous:
+            x, y, w, h = previous
+            a, b, u, v = box
+            nearby = (abs(a-x) < .45*w and abs(b-y) < .45*h
+                      and .75*w <= u <= 1.3*w and .75*h <= v <= 1.3*h)
+        scores.append(_score(box, valid, dark, flat, lines, art, nearby))
+    # Follow a newly located rectangle before falling back to the last
+    # position, which may now be partly hidden by a tooltip or our own HUD.
+    best = max(scores, key=lambda s: (s.detected, s.keep, s.horizontal+s.vertical, s.flat),
+               default=Evidence())
+    if previous and previous not in candidates and not (best.detected or best.keep):
+        old = _score(previous, valid, dark, flat, lines, art, True)
+        if old.detected or old.keep or not best.box:
+            return old
+    return best
+
+
 def shop_visible(image):
-    """Normalize the middle 60% × 70% crop; require dark panes, rails and colored item art."""
-    rgb = cv2.resize(np.asarray(image)[:, :, :3], (384, 252), interpolation=cv2.INTER_AREA)
-    r, g, b = cv2.split(rgb.astype(np.int16))
-    dark = (r < 48) & (g < 72) & (b < 88) & (b > r+5) & (g >= r)
-    if dark[42:204, 52:332].mean() < .46:
-        return False
-    # A narrow vertical divider between the catalogue and build tree, and a
-    # horizontal search/tab rail. Allow gold, blue and muted grey separators.
-    luma = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    edges = cv2.Canny(luma, 25, 65) > 0
-    trim = ((r > b+12) & (g > b+6) & (r > 72)) | ((b > r+16) & (g > 53) & (r < 130))
-    line = edges | trim
-    vertical = line[64:188, 188:310].mean(axis=0).max()
-    horizontal = line[4:94, 54:310].mean(axis=1).max()
-    if vertical < .58 or horizontal < .53:
-        return False
-    # At least three spatially distinct icon-sized blocks in the catalogue.
-    art = (rgb.max(axis=2) > 108) & (rgb.max(axis=2) - rgb.min(axis=2) > 44)
-    blocks = art[66:210, 36:216].reshape(8, 18, 10, 18).mean(axis=(1, 3))
-    return 3 <= np.count_nonzero(blocks > .14) <= 62
+    return shop_evidence(image).detected
 
 
-def capture_shop(layout):
-    x, y, w, h = layout.content
-    bounds = x+w//5, y+int(.15*h), x+4*w//5, y+int(.85*h)
-    return shop_visible(ImageGrab.grab(bbox=bounds, all_screens=True))
+def sidebar_rect(hwnd):
+    rect = wintypes.RECT()
+    if hwnd and ctypes.windll.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect)):
+        return rect.left, rect.top, rect.right, rect.bottom
+    return None
+
+
+def capture_shop(layout, previous=None, exclude=None):
+    x, y, w, h = layout.left, layout.top, layout.width, layout.height
+    image = ImageGrab.grab(bbox=(x, y, x+w, y+h), all_screens=True)
+    if exclude:
+        l, t, r, b = exclude
+        exclude = l-x, t-y, r-x, b-y
+    return shop_evidence(image, previous, exclude)
 
 
 class Debounce:
     def __init__(self):
         self.open = False
         self.streak = 0
+        self.box = None
 
     def feed(self, detected):
         self.streak = 0 if detected == self.open else self.streak + 1
-        if self.streak >= 2:
+        if self.streak >= (5 if self.open else 2):
             self.open, self.streak = bool(detected), 0
+        return self.open
+
+    def observe(self, sample):
+        if self.feed(sample.detected or (self.open and sample.keep)):
+            if sample.detected or sample.keep:
+                self.box = sample.box
+        else:
+            self.box = None
         return self.open
 
 

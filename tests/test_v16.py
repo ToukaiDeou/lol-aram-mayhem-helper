@@ -88,10 +88,10 @@ class ShopTests(unittest.TestCase):
             draw.rectangle((46+i*30,90,65+i*30,110), fill="#ca7133")
         for w,h in ((1920,1080), (2560,1440), (3840,2160)):
             def grab(bbox, all_screens):
-                self.assertEqual(bbox, (-w+w//5, int(h*.15), -w+4*w//5, int(h*.85)))
+                self.assertEqual(bbox, (-w, 0, 0, h))
                 return image.resize((bbox[2]-bbox[0], bbox[3]-bbox[1]))
             with patch("shop.ImageGrab.grab", side_effect=grab):
-                self.assertTrue(capture_shop(GameLayout(-w,0,w,h)))
+                self.assertTrue(capture_shop(GameLayout(-w,0,w,h)).detected)
 
     def test_no_popup_for_blank_dark_hud_or_noise(self):
         for color in ("#0a1621", "black", "white"):
@@ -100,8 +100,8 @@ class ShopTests(unittest.TestCase):
 
     def test_debounce_on_and_off(self):
         detector = Debounce()
-        self.assertEqual([detector.feed(v) for v in [True,False,True,True,False,True,False,False]],
-                         [False,False,False,True,True,True,True,False])
+        self.assertEqual([detector.feed(v) for v in [True,False,True,True,False,True] + [False]*5],
+                         [False,False,False] + [True]*7 + [False])
 
     def test_corrupt_cache_repaired_then_offline_hit(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -326,6 +326,7 @@ class HudIntegration(unittest.TestCase):
             app.toggle_shop()
             self.assertTrue(app.shop.visible)
             focus.return_value = None
+            app.shop_focus_until = 0  # extended focus loss
             app.sync_shop()
             self.assertFalse(app.shop.visible)
             focus.return_value = front
@@ -335,6 +336,43 @@ class HudIntegration(unittest.TestCase):
             app.accept_state(State("InProgress",450,hero="51",game_id="b"))
             app.sync_shop()
             self.assertFalse(app.shop.visible)
+
+    def test_topmost_focus_grace_style_and_manual_override(self):
+        a = self.app
+        front = GameLayout(0, 0, 2560, 1440)
+        a.accept_state(State("InProgress", 2400, hero="51", game_id="a"))
+        with (patch("overlay_app.foreground_layout", return_value=front) as focus,
+              patch("overlay_app.user32.GetForegroundWindow", return_value=11),
+              patch("overlay_app.user32.IsIconic", return_value=False),
+              patch("overlay_app.user32.IsWindowVisible", return_value=True)):
+            a.runtime.shop_open = ("a", front)
+            a.sync_shop()
+            self.assertTrue(a.shop.visible)
+            with patch("hud_ui.user32.SetWindowPos") as pos:
+                a.sync_shop()
+                self.assertEqual(pos.call_args.args[1:], (-1, 0, 0, 0, 0, 19))
+                focus.return_value = None
+                a.sync_shop()
+                self.assertTrue(a.shop.visible)
+                self.assertEqual(pos.call_count, 1)
+            focus.return_value = front
+            a.cycle_style()
+            self.assertTrue(a.shop.visible)
+            a.runtime.shop_cards = True
+            a.sync_shop()
+            self.assertFalse(a.shop.visible)
+            a.runtime.shop_cards = False
+            a.runtime.shop_open = None
+            a.toggle_shop()
+            for value in [("a", front), None]*3:
+                a.runtime.shop_open = value
+                a.sync_shop()
+                self.assertTrue(a.shop.visible)
+            a.toggle_shop()
+            self.assertFalse(a.shop.visible)
+            a.runtime.shop_open = ("a", front)
+            a.sync_shop()
+            self.assertTrue(a.shop.visible)
 
     def test_low_integrity_persistence_and_safe_defaults(self):
         a = self.app

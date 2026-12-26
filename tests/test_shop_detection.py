@@ -1,0 +1,195 @@
+"""Synthetic shop scenes, including the proportions of the two CN captures."""
+import ctypes
+import json
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+import zipfile
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from augment_scanner import GameLayout, foreground_layout
+from demo_scene import scene
+from lcu_client import State
+from runtime import Runtime
+from shop import Debounce, capture_shop, shop_evidence, shop_visible
+
+
+def battlefield():
+    noise = np.random.default_rng(42).integers(40, 220, (360, 640, 3), dtype=np.uint8)
+    return Image.fromarray(noise)
+
+
+def panel(page="all", pos=(46, 30), size=(372, 244), color="#0a1720"):
+    frame = battlefield()
+    box = Image.new("RGB", (372, 244), color)
+    draw = ImageDraw.Draw(box)
+    gold = "#ae945a"
+    draw.rectangle((0, 0, 371, 243), outline=gold)
+    if page != "blank":
+        draw.rectangle((31, 21, 235, 32), outline=gold)
+        if page not in ("cards", "sets"):
+            draw.line((238, 1, 238, 241), fill=gold)
+    if page == "cards":
+        for x in (35, 101, 167):
+            draw.rectangle((x, 52, x+62, 187), outline="#688891")
+            draw.rectangle((x+16, 75, x+44, 103), fill="#c05123")
+    if page in ("all", "sets", "one", "detail"):
+        for i in range({"one": 1, "sets": 5}.get(page, 42)):
+            x, y = 36+i%9*21, 55+i//9*26
+            draw.rectangle((x, y, x+14, y+14), fill=("#cd7423", "#276fba", "#a53474")[i%3])
+    if page == "detail":
+        draw.rectangle((288, 41, 305, 58), fill="#cd7423")
+        draw.rectangle((256, 90, 346, 91), fill="#327498")
+    w, h = size
+    frame.paste(box.resize(size), pos)
+    if page == "detail":
+        x, y = pos
+        ImageDraw.Draw(frame).rectangle((x+w-90, y+h//2, x+w+145, y+h//2+42),
+                                        fill="#090c0f", outline=gold)
+    return frame
+
+
+class VisualEvidence(unittest.TestCase):
+    def test_pages_dpi_scales_and_warm_filter(self):
+        for width in (1920, 2560, 3840):
+            for page in ("all", "cards", "sets", "one", "empty", "detail"):
+                for color in ("#0a1720", "#2e241c", "#282828"):
+                    with self.subTest(width=width, page=page, color=color):
+                        im = panel(page, color=color).resize((width, width*9//16))
+                        result = shop_evidence(im)
+                        self.assertTrue(result.detected, result)
+
+    def test_drag_across_screen_and_resize_while_tracking(self):
+        d = Debounce()
+        for i in range(18):
+            w, h = 418-12*i, 272-8*i
+            x, y = round((640-w)*i/17), round((360-h)*i/17)
+            result = shop_evidence(panel("cards", (x, y), (w, h)), d.box)
+            self.assertEqual(d.observe(result), i > 0, result)
+            self.assertLess(abs(result.box[0]-x)+abs(result.box[1]-y), 12)
+
+    def test_opaque_tooltip_empty_search_and_tab_transitions(self):
+        d = Debounce()
+        for page in ["cards"]*2 + ["detail", "sets", "one", "empty"]:
+            d.observe(shop_evidence(panel(page), d.box))
+        self.assertTrue(d.open)
+        for i in range(12):
+            im = panel("blank", (46+i*9, 30))
+            ImageDraw.Draw(im).rectangle((156+i*9, 38, 408+i*9, 215), fill="#10151a", outline="#917539")
+            self.assertTrue(d.observe(shop_evidence(im, d.box)))
+        self.assertEqual([d.observe(shop_evidence(battlefield(), d.box)) for _ in range(5)], [True]*4+[False])
+        self.assertIsNone(d.box)
+
+    def test_sidebar_is_excluded_in_screen_coordinates(self):
+        im = panel("cards")
+        old = shop_evidence(im).box
+        ImageDraw.Draw(im).rectangle((107, 30, 197, 203), fill="white")
+        layout = GameLayout(-1920, 50, 1920, 1080)
+        with patch("shop.ImageGrab.grab", return_value=im.resize((1920, 1080))):
+            result = capture_shop(layout, old, (-1599, 140, -1326, 662))
+        self.assertTrue(result.keep)
+        self.assertGreater(result.dark, .9)
+        self.assertFalse(shop_evidence(panel(), exclude=(46, 30, 418, 274)).detected)
+
+    def test_battle_death_and_ice_map(self):
+        for im in (battlefield(), battlefield().convert("L").convert("RGB"),
+                   Image.new("RGB", (640,360), "#bbdbff"), panel("blank")):
+            self.assertFalse(shop_visible(im))
+
+    def test_scoreboard_and_escape_menu(self):
+        for alpha in (155, 205, 255):
+            board = battlefield()
+            draw = ImageDraw.Draw(board, "RGBA")
+            draw.rectangle((90, 54, 550, 305), fill=(9, 17, 24, alpha))
+            for i in range(10):
+                y = 75+i*22
+                draw.line((90, y, 550, y), fill="#6a7257")
+                for j in range(6):
+                    draw.rectangle((260+j*22, y+2, 274+j*22, y+16), fill="#cb7713")
+            self.assertFalse(shop_visible(board))
+        esc = panel("blank")
+        draw = ImageDraw.Draw(esc)
+        draw.line((120, 30, 120, 274), fill="#847959")
+        draw.line((46, 66, 418, 66), fill="#847959")
+        for i in range(6):
+            draw.rectangle((170, 86+i*26, 360, 94+i*26), outline="#758780")
+        self.assertFalse(shop_visible(esc))
+
+    def test_augment_selection_3_and_4(self):
+        for n in (3, 4):
+            self.assertFalse(shop_visible(scene(1920, 1080, ("灵巧",)*n)))
+        with Image.open("tests/fixtures/tft-ocr-replay.png") as im:
+            self.assertFalse(shop_visible(im.convert("RGB")))
+
+
+class ShopPolling(unittest.TestCase):
+    def setUp(self):
+        data = Mock(heroes={}, manifest={})
+        self.rt = Runtime(data)
+        self.rt.client_state = State("InProgress", 2400, hero="51", game_id="42")
+        self.rt.detect_shop = True
+        self.front = GameLayout(-1920, 0, 1920, 1080)
+        self.focus = self.enterContext(patch("runtime.foreground_layout", return_value=self.front))
+        self.grab = self.enterContext(patch("shop.ImageGrab.grab", return_value=panel("cards")))
+        self.rt._poll_shop()
+        self.rt._poll_shop()
+        self.assertTrue(self.rt.shop_open)
+
+    def test_focus_grace_then_hide_without_background_capture(self):
+        self.focus.return_value = None
+        with patch("runtime.time.monotonic", side_effect=[1, 1.9]):
+            self.assertEqual(self.rt._poll_shop(), "focus_grace")
+            self.assertTrue(self.rt.shop_open)
+            self.rt._poll_shop()
+            self.assertIsNone(self.rt.shop_open)
+        self.assertEqual(self.grab.call_count, 2)
+
+    def test_focus_change_mid_capture_and_match_reset(self):
+        self.focus.side_effect = [self.front, None, self.front, self.front]
+        self.rt._poll_shop()
+        self.assertTrue(self.rt.shop_open)
+        self.rt._poll_shop()
+        self.assertTrue(self.rt.shop_open)
+        self.rt.client_state = State("InProgress", 2400, hero="51", game_id="new")
+        self.focus.side_effect = None
+        self.rt._poll_shop()
+        self.assertFalse(self.rt.shop_open)
+
+    def test_augment_suppression(self):
+        self.rt.shop_cards = True
+        self.assertEqual(self.rt._poll_shop(), "augment_selection")
+        self.assertFalse(self.rt.shop_open)
+        self.assertEqual(self.grab.call_count, 2)
+
+    def test_shop_diagnostic_keeps_metrics_without_screenshot(self):
+        self.focus.return_value = None
+        with tempfile.TemporaryDirectory() as temp:
+            with zipfile.ZipFile(self.rt.save_diagnostic(temp, self.rt.client_state)) as archive:
+                frame = json.loads(archive.read("diagnostic.json"))["shop"]["last_frame"]
+                self.assertTrue(frame["open"])
+                self.assertGreater(frame["horizontal"], .35)
+                self.assertEqual(archive.namelist(), ["diagnostic.json"])
+
+    def test_sidebar_foreground_requires_live_verified_lol_hwnd(self):
+        user = Mock()
+        user.GetForegroundWindow.return_value = 9
+        user.IsIconic.return_value = False
+        def rect(hwnd, ptr):
+            self.assertEqual(hwnd.value, 11)
+            ptr._obj.right, ptr._obj.bottom = 1920, 1080
+            return True
+        user.GetClientRect.side_effect = rect
+        user.GetWindowThreadProcessId.side_effect = lambda hwnd, ptr: setattr(ptr._obj, "value", 55)
+        with patch.object(ctypes.windll, "user32", user), patch("augment_scanner._game_image") as exe:
+            exe.return_value = "league of legends.exe"
+            self.assertEqual(foreground_layout(sidebar=9, game=11), GameLayout(0, 0, 1920, 1080))
+            user.IsIconic.return_value = True
+            self.assertIsNone(foreground_layout(sidebar=9, game=11))
+            user.IsIconic.return_value = False
+            exe.return_value = "other.exe"
+            self.assertIsNone(foreground_layout(sidebar=9, game=11))
+            user.IsWindowVisible.return_value = False
+            self.assertIsNone(foreground_layout(sidebar=9, game=11))
+

@@ -99,12 +99,18 @@ def _game_process(pid):
     return _game_image(pid) == "league of legends.exe"
 
 
-def foreground_layout(*, require_process=False):
+def foreground_layout(*, require_process=False, sidebar=None, game=None):
     user = ctypes.windll.user32
     user.GetForegroundWindow.restype = wintypes.HWND
     hwnd = user.GetForegroundWindow()
     if not hwnd:
         return None
+    if hwnd == sidebar:
+        # A click on our own HUD may briefly activate it. Only reuse a known,
+        # still visible game HWND and recheck its executable and client rect.
+        if not game or not user.IsWindowVisible(wintypes.HWND(game)):
+            return None
+        hwnd, require_process = game, True
     hwnd = wintypes.HWND(hwnd)
     name = ctypes.create_unicode_buffer(256)
     user.GetClassNameW(hwnd, name, len(name))
