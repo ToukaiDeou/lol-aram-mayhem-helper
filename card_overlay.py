@@ -7,6 +7,8 @@ from tkinter import font as tkfont
 from PIL import ImageTk
 
 from recommender import short_reason
+from ui_theme import (AK_CYAN, AK_YELLOW, BG_CARD, BG_DEEP, BORDER_ACCENT, BORDER_SUBTLE,
+                      FONT_FAMILY, FONT_MONO, GRADE_COLORS, TEXT_PRIMARY, TEXT_SECONDARY, WARN_FG)
 
 KEY = "#ff00fe"
 WS_EX_TOPMOST = 0x8
@@ -64,10 +66,11 @@ class BadgeGeometry:
         self.gap = px(3)
         self.border = px(2)
         self.fonts = {
-            role: tkfont.Font(root=canvas, family="Microsoft YaHei UI", size=-px(size), weight=weight)
+            role: tkfont.Font(root=canvas, family=FONT_FAMILY, size=-px(size), weight=weight)
             for role, size, weight in (("rank", 16, "bold"), ("name", 15, "bold"), ("win", 19, "bold"),
-                                       ("pick", 14, "normal"), ("reason", 12, "normal"))
+                                       ("pick", 15, "bold"), ("reason", 12, "normal"))
         }
+        self.order_font = tkfont.Font(root=canvas, family=FONT_MONO, size=-px(33), weight="bold")
         heights = {role: font.metrics("linespace") for role, font in self.fonts.items()}
         self.header = px(7)
         self.header_bottom = self.header + max(heights["rank"], heights["name"]) + px(5)
@@ -181,10 +184,10 @@ class CardOverlay:
             x, y, w, h = title
             x, y = x-layout.left, y-layout.top
             left, top, right, _ = box
-            self.canvas.create_rectangle(x, y, x+w, y+h, outline="#6ee3d3", width=geo.border, dash=(6, 4))
-            self.canvas.create_rectangle(*box, outline="#eacb7e", width=geo.border)
+            self.canvas.create_rectangle(x, y, x+w, y+h, outline=AK_CYAN, width=geo.border, dash=(6, 4))
+            self.canvas.create_rectangle(*box, outline=AK_YELLOW, width=geo.border)
             self.canvas.create_text((left+right)//2, top+geo.header, anchor="n", text=f"{i} · 标注上沿",
-                                    fill="#fff1b3", font=geo.fonts["rank"])
+                                    fill=AK_YELLOW, font=geo.fonts["rank"])
 
     def tft_calibration(self, layout):
         self.calibration(layout, 3, 0, tft=True)
@@ -219,38 +222,27 @@ class CardOverlay:
             canvas.itemconfigure(item, text=text[:lo]+"…"+suffix)
         return canvas.bbox(item)
 
-    def _decorate_card(self, box, header_bottom, *, highlight=False, border_color="#2B4662",
-                       header_fill="#0F1E2F", body_fill="#0B1624", accent_line="#0AC8B9", divider_y=None, geo=None):
-        """Draw crisp Hextech card chrome while keeping exactly ONE rectangle item per badge."""
+    def _decorate_card(self, box, geo, header_bottom, accent, *, badge="", divider_y=None):
+        """Keep the calibration rectangle authoritative for each painted badge."""
         left, top, right, bottom = box
         b = geo.border
-        # Single canonical rectangle per badge (preserves layout/test invariants)
-        self.canvas.create_rectangle(*box, fill=body_fill, outline=border_color, width=b, tags="badge")
-        # Header band as a polygon (not a rectangle)
-        hb = min(bottom - b, top + header_bottom)
-        self.canvas.create_polygon(
-            left + b, top + b, right - b, top + b, right - b, hb, left + b, hb,
-            fill=header_fill, outline="", tags="badge",
-        )
-        # Header separator hairline
-        self.canvas.create_line(left + b, hb, right - b, hb,
-                                fill="#8E7342" if highlight else "#233C56", width=1, tags="badge")
+        hb = top + header_bottom
+        canvas = self.canvas
+        canvas.create_rectangle(*box, fill=BG_DEEP, outline=BORDER_ACCENT, width=b, tags="badge")
+        canvas.create_polygon(left+b, top+b, right-b, top+b, right-b, hb, left+b, hb,
+                              fill=BG_CARD, tags="badge")
+        if badge:
+            edge = left + geo.fonts["rank"].measure(badge) + 2*geo.pad
+            canvas.create_polygon(left+b, top+b, edge+geo.pad, top+b, edge, hb, left+b, hb,
+                                  fill=accent, tags="badge")
+        canvas.create_line(left, top+b, right, top+b, width=max(3, round(3*geo.content_width/1920)),
+                           fill=accent, tags="badge")
         if divider_y is not None:
-            self.canvas.create_line(left + geo.pad, divider_y, right - geo.pad, divider_y,
-                                    fill="#1B324A", width=1, tags="badge")
-        if highlight:
-            # Glowing top arcane teal accent + Hextech gold corner brackets
-            self.canvas.create_line(left + b, top + b, right - b, top + b,
-                                    fill=accent_line, width=max(2, b), tags="badge")
-            arm = max(6, round(12 * geo.content_width / 1920))
-            for cx, cy, dx, dy in (
-                (left, top, arm, arm),
-                (right, top, -arm, arm),
-                (left, bottom, arm, -arm),
-                (right, bottom, -arm, -arm),
-            ):
-                self.canvas.create_line(cx + dx, cy, cx, cy, cx, cy + dy,
-                                        fill="#F4DC9A", width=max(2, b), tags="badge")
+            canvas.create_line(left+geo.pad, divider_y, right-geo.pad, divider_y,
+                               fill=BORDER_SUBTLE, tags="badge")
+        for x, dx in ((left, geo.pad), (right, -geo.pad)):
+            for y, dy in ((top, geo.pad), (bottom, -geo.pad)):
+                canvas.create_line(x+dx, y, x, y, x, y+dy, fill=accent, width=b, tags="badge")
 
     def badges(self, layout, cards, offset=0, playstyle=""):
         self.position(layout)
@@ -260,42 +252,39 @@ class CardOverlay:
         for box, (rank, row) in zip(geo.boxes(layout, len(cards), offset), cards):
             left, top, right, _ = box
             is_top = rank == 1
-            color = "#F3D999" if is_top else "#7B9BB8"
-            border = "#C8AA6E" if is_top else "#2B4662"
-            header_fill = "#162A3F" if is_top else "#0F1E2F"
-            self._decorate_card(
-                box, geo.header_bottom,
-                highlight=is_top,
-                border_color=border,
-                header_fill=header_fill,
-                body_fill="#091320" if is_top else "#0B1624",
-                divider_y=top + geo.reason - max(2, geo.gap),
-                geo=geo,
-            )
+            accent = AK_YELLOW if is_top else AK_CYAN if rank == 2 else TEXT_SECONDARY
+            header = "★ 首选推荐" if is_top else f"#{rank}" if rank else "—"
+            self._decorate_card(box, geo, geo.header_bottom, accent, badge=header,
+                                divider_y=top+geo.reason-max(2, geo.gap))
             x, end = left+geo.pad, right-geo.pad
             width = end-x
-            header = "★ 首选推荐" if is_top else f"#{rank}" if rank else "—"
-            rank_box = self._label(x, top+geo.header, header, color, geo.fonts["rank"], width)
+            rank_box = self._label(x, top+geo.header, header, BG_DEEP, geo.fonts["rank"], width)
             if row is None:
-                self._label(x, top+geo.win, "标题待识别", "#8EA4B8", geo.fonts["name"], width)
+                self._label(x, top+geo.win, "标题待识别", TEXT_SECONDARY, geo.fonts["name"], width)
                 continue
             self.drawn.append((row.id, rank))
-            grade_color = {"S+": "#FFD86B", "S": "#6CE9DC", "A": "#86E2A8"}.get(row.grade, "#ECF2F7")
+            grade_color = GRADE_COLORS.get(row.grade, TEXT_PRIMARY)
             self._label(end, top+geo.header, row.name, grade_color, geo.fonts["name"],
-                        end-rank_box[2]-geo.gap, suffix="  "+row.grade, anchor="ne")
+                        end-rank_box[2]-2*geo.pad, suffix="  "+row.grade, anchor="ne")
             win = f"{row.rate:.1%}" if row.rate is not None else "—"
             if row.rate is not None and row.delta is not None:
                 win += f" ({row.delta*100:+.1f}pp)"
-            win_color = ("#5EF0E2" if (row.delta is None or row.delta >= 0)
-                         else "#F3A89A" if row.delta < -0.025 else "#85DFD6")
-            self._label(x, top+geo.win, f"胜率 {win}", win_color, geo.fonts["win"], width)
+            win_color = WARN_FG if row.delta is not None and row.delta < -0.025 else TEXT_PRIMARY
+            metrics_width = width
+            if rank:
+                # Reserve a separate readout for quick comparisons while scanning across the cards.
+                number = f"{rank:02}"
+                metrics_width -= geo.order_font.measure(number) + geo.pad
+                center = top + (geo.win + geo.reason)//2
+                self._label(end, center, number, accent, geo.order_font, width, anchor="e")
+            self._label(x, top+geo.win, f"胜率 {win}", win_color, geo.fonts["win"], metrics_width)
             pick = f"{row.pick:.1%}" if row.pick is not None else "—"
             low = "  ·  低样本" if row.low and row.games > 0 and row.rate is not None else ""
-            self._label(x, top+geo.pick, f"选取率 {pick}{low}", "#F2DA9F", geo.fonts["pick"], width)
+            self._label(x, top+geo.pick, f"选取率 {pick}{low}", accent, geo.fonts["pick"], metrics_width)
             reason = short_reason(row)
             if playstyle and playstyle not in reason:
                 reason = playstyle + " · " + reason
-            self._label(x, top+geo.reason, reason, "#c3d0da", geo.fonts["reason"], width)
+            self._label(x, top+geo.reason, reason, TEXT_SECONDARY, geo.fonts["reason"], width)
 
     def tft_badges(self, layout, cards):
         self.position(layout)
@@ -308,18 +297,8 @@ class CardOverlay:
 
         for box, card in zip(geo.boxes(layout, len(cards), 0, geo.tft_height), cards):
             left, top, right, _ = box
-            highlight = bool(card.preferred or card.rank == 1)
-            color = "#F3D999" if card.preferred else "#7CE8DC" if card.rank == 1 else "#9CB8D4"
-            border = "#C8AA6E" if card.preferred else "#0AC8B9" if card.rank == 1 else "#2B4662"
-            self._decorate_card(
-                box, geo.tft_header_bottom,
-                highlight=highlight,
-                border_color=border,
-                header_fill="#182B40" if highlight else "#0F1E2F",
-                body_fill="#091320" if highlight else "#0B1624",
-                accent_line="#F3D999" if card.preferred else "#0AC8B9",
-                geo=geo,
-            )
+            color = AK_YELLOW if card.preferred else AK_CYAN if card.rank == 1 else TEXT_SECONDARY
+            self._decorate_card(box, geo, geo.tft_header_bottom, color)
             x = left + geo.pad
             width = right - geo.pad - x
             name = ("★ " if card.preferred else "") + card.name
@@ -327,17 +306,17 @@ class CardOverlay:
             self._label(x, top+title_y, name, color, geo.fonts["rank"], width,
                         suffix="  "+card.grade if card.grade else "")
             rates = f"登场 {rate(card.play_rate)}  登顶 {rate(card.first)}  前四 {rate(card.top4)}"
-            self._label(x, top+rates_y, rates, "#6CE9DC", geo.fonts["reason"], width)
+            self._label(x, top+rates_y, rates, AK_CYAN, geo.fonts["reason"], width)
             average = f"{card.average:.2f}" if card.average is not None else "—"
             games = f"{card.games:,}" if card.games is not None else "—"
             extra = f"均名 {average}  场次 {games}"
             if card.selection is not None:
                 extra += f"  选择 {rate(card.selection)}"
-            self._label(x, top+extra_y, extra, "#F2DA9F", geo.fonts["reason"], width)
-            self._label(x, top+footer_y, card.footer, "#9EB4C6", geo.fonts["reason"], width)
+            self._label(x, top+extra_y, extra, TEXT_PRIMARY, geo.fonts["reason"], width)
+            self._label(x, top+footer_y, card.footer, TEXT_SECONDARY, geo.fonts["reason"], width)
             rank = ("同屏评级并列最高" if card.tied else "同屏评级最高") if card.rank == 1 else ""
             rating = " · ".join(filter(None, (card.rating_source, rank)))
-            self._label(x, top+rating_y, rating or "该符文暂无可确认评级", "#BBD0DF", geo.fonts["reason"], width)
+            self._label(x, top+rating_y, rating or "该符文暂无可确认评级", TEXT_PRIMARY, geo.fonts["reason"], width)
             context = " · ".join(filter(None, ("★ 置顶阵容契合" if card.preferred else "", card.category)))
             self._label(x, top+context_y, context, color, geo.fonts["reason"], width)
             self.drawn.append((card.name, card.rank))

@@ -4,7 +4,7 @@ from tkinter import font
 from card_overlay import (HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
                           handle, style, user32)
 from tft_guide import work_area
-from ui_theme import BG_HEADER, BORDER_GOLD, FONT_FAMILY, TEXT_PRIMARY
+from ui_theme import BG_DEEP, BORDER_ACCENT, FONT_FAMILY, FONT_MONO, TEXT_PRIMARY
 
 
 class Hud:
@@ -13,7 +13,7 @@ class Hud:
         win.withdraw()
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        self.canvas = tk.Canvas(win, bg=BG_HEADER, highlightthickness=0, takefocus=False)
+        self.canvas = tk.Canvas(win, bg=BG_DEEP, highlightthickness=0, takefocus=False)
         self.canvas.pack(fill="both", expand=True)
         self.visible = False
         self.fonts = {}
@@ -35,15 +35,16 @@ class Hud:
             self.canvas.tag_unbind(tag, event, callback)
         self.callbacks.clear()
         self.canvas.delete("all")
-        self.box(0, 0, width-1, height-1, BG_HEADER, BORDER_GOLD)
+        self.box(0, 0, width-1, height-1, BG_DEEP, BORDER_ACCENT)
 
     def box(self, x, y, r, b, fill, edge="", tag=""):
-        self.canvas.create_rectangle(*map(self.px, (x, y, r, b)), fill=fill, outline=edge, tags=tag)
+        return self.canvas.create_rectangle(*map(self.px, (x, y, r, b)), fill=fill, outline=edge, tags=tag)
 
-    def text(self, x, y, value, size=12, color=TEXT_PRIMARY, bold=False, width=None, anchor="w", tag=""):
-        key = (self.px(size), bold)
+    def text(self, x, y, value, size=12, color=TEXT_PRIMARY, bold=False, width=None, anchor="w", tag="", *, mono=False):
+        key = (self.px(size), bold, mono)
         if key not in self.fonts:
-            self.fonts[key] = font.Font(self.win, family=FONT_FAMILY, size=-key[0], weight="bold" if bold else "normal")
+            self.fonts[key] = font.Font(self.win, family=FONT_MONO if mono else FONT_FAMILY,
+                                        size=-key[0], weight="bold" if bold else "normal")
         face = self.fonts[key]
         value = str(value).replace("\n", " ")
         if width and face.measure(value) > self.px(width):
@@ -52,13 +53,21 @@ class Hud:
             value += "…"
         self.canvas.create_text(self.px(x), self.px(y), text=value, font=face, fill=color, anchor=anchor, tags=tag)
 
+    def strip(self, width, color, thickness=2):
+        self.box(1, 1, width-1, 1+thickness, color)
+
     def on(self, tag, event, fn):
         self.callbacks.append((tag, event, self.canvas.tag_bind(tag, event, fn)))
 
-    def bind(self, tag, command):
+    def bind(self, tag, command, rect=None, fill=None, hover=None):
+        def highlight(active):
+            self.canvas.configure(cursor="hand2" if active else "")
+            if rect is not None:
+                self.canvas.itemconfigure(rect, fill=hover if active else fill)
+
         self.on(tag, "<Button-1>", lambda _: command())
-        self.on(tag, "<Enter>", lambda _: self.canvas.configure(cursor="hand2"))
-        self.on(tag, "<Leave>", lambda _: self.canvas.configure(cursor=""))
+        self.on(tag, "<Enter>", lambda _: highlight(True))
+        self.on(tag, "<Leave>", lambda _: highlight(False))
 
     def place(self, x, y):
         if not self.visible:

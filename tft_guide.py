@@ -12,8 +12,8 @@ from card_overlay import (HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, WS_EX_NOACTI
 from game_profiles import PROFILE_NAMES, TFT_DOUBLE, TFT_STANDARD
 from tft_data import (AUGMENT_FIELDS, AUGMENT_QUEUES, AUGMENT_TIERS, DIFFICULTIES, DIFFICULTY_RULE,
                       GRADES, GUIDE_URL, PACED, difficulty)
-from ui_theme import (BG_CARD, BG_CARD_ALT, BG_DEEP, BG_HEADER, BG_SURFACE, BORDER_GOLD, BORDER_SUBTLE,
-                      CYAN, CYAN_BRIGHT, FONT_FAMILY, GOLD_BRIGHT, GOLD_DIM, TEXT_DIM, TEXT_PRIMARY,
+from ui_theme import (BG_CARD, BG_CARD_ALT, BG_DEEP, BG_HEADER, BG_SURFACE, BG_SELECTED, BORDER_ACCENT, BORDER_SUBTLE,
+                      CYAN, CYAN_BRIGHT, FONT_FAMILY, GOLD_BRIGHT, FONT_MONO, TEXT_DIM, TEXT_PRIMARY,
                       TEXT_SECONDARY, make_card, style_titlebar, style_treeview_tags)
 
 COST_COLORS = {1: "#c9d3db", 2: "#84daa7", 3: "#80c9fb", 4: "#ddb2fb",
@@ -165,20 +165,21 @@ class PinnedGuide:
         self.win = win = tk.Toplevel(root, takefocus=False)
         win.withdraw()
         win.overrideredirect(True)
-        win.configure(bg=BORDER_GOLD)
+        win.configure(bg=BORDER_ACCENT)
         win.attributes("-topmost", True, "-alpha", .96)
         self.position = position
         self.on_move = on_move
         self.locked = self.folded = self.visible = False
         self.drag_origin = None
         self.content_key = None
-        # Outer 1px Hextech gold frame + top arcane cyan accent bar
+        tk.Frame(win, bg=CYAN_BRIGHT, width=3).pack(side="left", fill="y", padx=(1, 0), pady=1)
         shell = tk.Frame(win, bg=BG_HEADER, bd=0, highlightthickness=0)
-        shell.pack(fill="both", expand=True, padx=1, pady=1)
-        tk.Frame(shell, bg=CYAN, height=2, bd=0).pack(fill="x")
+        shell.pack(fill="both", expand=True, padx=(0, 1), pady=1)
         bar = tk.Frame(shell, bg=BG_CARD, padx=11, pady=7)
         bar.pack(fill="x")
-        self.title = tk.Label(bar, width=34, anchor="w", bg=BG_CARD, fg=GOLD_BRIGHT,
+        tk.Label(bar, text="TFT", bg=CYAN_BRIGHT, fg=BG_DEEP, font=(FONT_MONO, -13, "bold"),
+                 padx=5, pady=1).pack(side="left", padx=(0, 6))
+        self.title = tk.Label(bar, width=34, anchor="w", bg=BG_CARD, fg=TEXT_PRIMARY,
                               font=(FONT_FAMILY, 10, "bold"), cursor="fleur")
         self.title.pack(side="left", fill="x", expand=True)
         for widget in (bar, self.title):
@@ -186,11 +187,11 @@ class PinnedGuide:
             widget.bind("<B1-Motion>", self._drag)
             widget.bind("<ButtonRelease-1>", self._end_drag)
         self.fold_button = tk.Button(bar, text="▾", width=2, command=self.fold,
-                                     bg=BG_CARD_ALT, fg=GOLD_BRIGHT, activebackground="#223D58",
+                                     bg=BG_CARD_ALT, fg=GOLD_BRIGHT, activebackground=CYAN,
                                      activeforeground="#FFFFFF", relief="flat", bd=0,
                                      font=(FONT_FAMILY, 9, "bold"), cursor="hand2")
         self.fold_button.pack(side="right", padx=(6, 0))
-        self._divider = tk.Frame(shell, bg=GOLD_DIM, height=1, bd=0)
+        self._divider = tk.Frame(shell, bg=BORDER_ACCENT, height=1, bd=0)
         self._divider.pack(fill="x")
         self.detail = tk.Frame(shell, bg=BG_HEADER, padx=11, pady=8)
         self.detail.pack(fill="x")
@@ -341,10 +342,10 @@ class TFTGuide:
         details.pack(fill="both", expand=True, padx=1, pady=1)
         body.add(listing_outer, weight=2)
         body.add(details_outer, weight=3)
-        self.listing = ttk.Treeview(listing, show=("tree", "headings"), selectmode="browse", height=10,
+        self.listing = ttk.Treeview(listing, style="Guides.Treeview", show=("tree", "headings"), selectmode="browse", height=10,
                                     columns=("skill", "count", "average"))
         style_treeview_tags(self.listing)
-        self.listing.heading("#0", text="攻略阵容")
+        self.listing.heading("#0", text="攻略阵容", anchor="w")
         self.listing.column("#0", width=156, minwidth=110)
         for column, title, width in (("skill", "难度*", 52), ("count", "样本", 62), ("average", "均名", 48)):
             self.listing.heading(column, text=title)
@@ -357,8 +358,8 @@ class TFTGuide:
         self.details = tk.Text(details, width=46, height=10, takefocus=True, wrap="word",
                                font=(FONT_FAMILY, 9), bg=BG_HEADER, fg=TEXT_PRIMARY,
                                bd=0, highlightthickness=0, padx=14, pady=10,
-                               spacing1=2, spacing2=3, spacing3=4,
-                               selectbackground="#1B4658", selectforeground="#FFFFFF")
+                               spacing1=3, spacing2=2, spacing3=6,
+                               selectbackground=BG_SELECTED, selectforeground="#FFFFFF")
         scroll = ttk.Scrollbar(details, orient="vertical", command=self.details.yview)
         self.details.configure(yscrollcommand=scroll.set, state="disabled")
         scroll.pack(side="right", fill="y")
@@ -439,7 +440,7 @@ class TFTGuide:
     def _write(self, label, content):
         if content:
             self.details.insert("end", label+"  ", "label")
-            self.details.insert("end", content+"\n\n")
+            self.details.insert("end", content+"\n")
 
     @staticmethod
     def sample_columns(match):
@@ -453,7 +454,7 @@ class TFTGuide:
             if index:
                 self.details.insert("end", " / ")
             self.details.insert("end", self.snapshot.unit(key), f"cost_{self.snapshot.units[key]['cost']}")
-        self.details.insert("end", "\n\n")
+        self.details.insert("end", "\n")
 
     def render(self):
         self.pin_button.configure(text="取消置顶" if self.current and self.current == self.pinned else "置顶所选",

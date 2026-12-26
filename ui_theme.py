@@ -1,51 +1,42 @@
-"""Unified Hextech visual design system for ARAM: Mayhem & TFT Helper."""
+"""PRTS-inspired desktop and HUD visual primitives."""
 import ctypes
 from ctypes import wintypes
 import tkinter as tk
 from tkinter import ttk
 
-# ── Hextech Color Palette ────────────────────────────────────────────────────
-BG_DEEP = "#070E18"         # Window canvas & recessed wells
-BG_HEADER = "#0A1422"       # Top command bar & table headers
-BG_SURFACE = "#0D1826"      # Active tab body & secondary containers
-BG_CARD = "#112033"         # Elevated cards, table even rows, text boxes
-BG_CARD_ALT = "#15263B"     # Table odd rows & hover surfaces
-BG_INPUT = "#0A1522"        # Combobox / Entry background
-BG_BUTTON = "#162A40"       # Default button fill
-BG_BUTTON_HOVER = "#1F3B58" # Default button hover
-BG_BUTTON_PRESS = "#112133" # Default button pressed
-BG_CTA = "#164A56"          # Primary arcane teal button
-BG_CTA_HOVER = "#1D6170"    # Primary arcane teal hover
-BG_GOLD_BTN = "#3A2F18"     # Primary burnished gold button
-BG_GOLD_HOVER = "#4E3F20"   # Primary burnished gold hover
+BG_DEEP = "#111214"
+BG_HEADER = "#17191C"
+BG_SURFACE = "#1A1C20"
+BG_CARD = "#212429"
+BG_CARD_ALT = "#262A30"
+BG_INPUT = "#15171A"
+BG_BUTTON = "#2A2E35"
+BG_BUTTON_HOVER = "#353B44"
+BG_BUTTON_PRESS = "#1C1F24"
+BG_SELECTED = "#154460"
 
-BORDER_SUBTLE = "#1E344B"   # Subtle 1px structural hairline
-BORDER_ACCENT = "#2D4C6B"   # Stronger interactive border
-BORDER_GOLD = "#C8AA6E"     # Signature Hextech gold trim
-GOLD_BRIGHT = "#F3D999"     # Headings, active accents, S+/SS grades
-GOLD_DIM = "#8E7342"        # Muted gold dividers & icons
-CYAN = "#0AC8B9"            # Arcane Hextech teal accent
-CYAN_BRIGHT = "#6CE9DC"     # High-contrast teal metrics
-
-TEXT_PRIMARY = "#ECF2F7"    # Main readable body copy
-TEXT_SECONDARY = "#9BB1C2"  # Secondary labels & metadata
-TEXT_DIM = "#6B8397"        # Footnotes & disabled text
-
-# Semantic status & tier colors
+AK_BLUE = BG_CTA = CYAN = "#0098DC"
+AK_CYAN = CYAN_BRIGHT = "#22BBFF"
+AK_YELLOW = BORDER_GOLD = GOLD_BRIGHT = "#FFD200"
+AK_ORANGE = WARN_BORDER = "#FF5A1F"
+AK_GREEN = "#4CE08A"
+BG_CTA_HOVER = "#00A7EF"
+BG_GOLD_BTN = "#38321B"
+BG_GOLD_HOVER = "#51451A"
+GOLD_DIM = "#B89600"
+BORDER_SUBTLE = "#30353E"
+BORDER_ACCENT = "#464E5A"
+TEXT_PRIMARY = "#F2F4F7"
+TEXT_SECONDARY = "#A4ACB6"
+TEXT_DIM = "#6E7681"
 GRADE_COLORS = {
-    "S+": "#FFD86B",
-    "SS": "#FFD86B",
-    "S": "#6CE9DC",
-    "A": "#86E2A8",
-    "B": "#94B8DB",
-    "C": "#8498AB",
-    "—": "#6B8397",
+    "S+": AK_YELLOW, "SS": AK_YELLOW, "S": AK_CYAN, "A": AK_GREEN,
+    "B": "#8AB4E8", "C": "#87909B", "—": TEXT_DIM,
 }
-WARN_BG = "#2A1816"
-WARN_BORDER = "#B95D42"
-WARN_FG = "#FFB494"
-
+WARN_BG = "#321F1A"
+WARN_FG = "#FF6E4A"
 FONT_FAMILY = "Microsoft YaHei UI"
+FONT_MONO = "Consolas"
 
 _dwmapi = getattr(ctypes, "windll", None)
 if _dwmapi is not None:
@@ -60,8 +51,8 @@ else:
     _dwm_set_attr = None
 
 
-def style_titlebar(window, caption_rgb=(10, 20, 34), border_rgb=(30, 52, 75)):
-    """Enable dark native title bar & custom Hextech caption tint on Win10/11."""
+def style_titlebar(window, caption_rgb=(23, 25, 28), border_rgb=(62, 68, 78)):
+    """Enable dark native title bar & graphite caption tint on Win10/11."""
     if _dwm_set_attr is None:
         return
     try:
@@ -83,297 +74,127 @@ def style_titlebar(window, caption_rgb=(10, 20, 34), border_rgb=(30, 52, 75)):
         pass
 
 
-def configure_theme(root):
-    """Apply a cohesive Hextech dark-gold ttk theme and dark combobox popdowns."""
-    root.configure(bg=BG_DEEP)
-    # Dark styling for Tk Combobox dropdown listboxes
-    root.option_add("*TCombobox*Listbox.background", BG_CARD)
-    root.option_add("*TCombobox*Listbox.foreground", TEXT_PRIMARY)
-    root.option_add("*TCombobox*Listbox.selectBackground", "#1B4658")
-    root.option_add("*TCombobox*Listbox.selectForeground", GOLD_BRIGHT)
-    root.option_add("*TCombobox*Listbox.font", (FONT_FAMILY, 9))
+def _notebook_tabs(root, style):
+    """Stretch only the middle of each tab, preserving the square 3px rule."""
+    def face(fill, rule):
+        image = tk.PhotoImage(master=root, width=12, height=12)
+        image.put(fill, to=(0, 0, 11, 12))
+        image.put(rule, to=(0, 9, 11, 12))
+        return image
 
+    if "Terminal.tab" not in style.element_names():
+        root._tab_faces = normal, hover, selected = (
+            face(BG_HEADER, BORDER_SUBTLE), face(BG_BUTTON_HOVER, AK_CYAN), face(BG_BUTTON, AK_YELLOW))
+        style.element_create("Terminal.tab", "image", normal, ("selected", selected), ("active", hover),
+                             border=(1, 1, 2, 3), sticky="nsew")
+    style.layout("TNotebook.Tab", [
+        ("Terminal.tab", {"sticky": "nsew", "children": [
+            ("Notebook.padding", {"sticky": "nsew", "children": [
+                ("Notebook.label", {"sticky": ""})]})]})])
+    style.configure("TNotebook", background=BG_DEEP, borderwidth=0, tabmargins=0,
+                    lightcolor=BG_SURFACE, darkcolor=BG_SURFACE, bordercolor=BG_SURFACE)
+    style.configure("TNotebook.Tab", padding=(32, 5, 32, 6), font=(FONT_FAMILY, -15, "bold"),
+                    foreground=TEXT_SECONDARY)
+    style.map("TNotebook.Tab", foreground=[("selected", "#FFFFFF"), ("active", AK_CYAN)],
+              padding=[], expand=[("selected", (0, 0, 0, 0))])
+
+
+def configure_theme(root):
+    """Keep the desktop controls in physical pixels like the 880 × 680 client."""
+    root.configure(bg=BG_DEEP)
+    for key, value in (("background", BG_CARD), ("foreground", TEXT_PRIMARY),
+                       ("selectBackground", BG_SELECTED), ("selectForeground", "#FFFFFF"),
+                       ("font", (FONT_FAMILY, -14))):
+        root.option_add("*TCombobox*Listbox."+key, value)
+    root.option_add("*TCombobox.font", (FONT_FAMILY, -14))
+    root.option_add("*TEntry.font", (FONT_FAMILY, -14))
     style = ttk.Style(root)
     style.theme_use("clam")
+    style.configure(".", font=(FONT_FAMILY, -14), background=BG_SURFACE, foreground=TEXT_PRIMARY,
+                    bordercolor=BORDER_SUBTLE, darkcolor=BORDER_SUBTLE, lightcolor=BORDER_SUBTLE,
+                    troughcolor=BG_DEEP, focuscolor=AK_CYAN)
+    for prefix, bg in (("", BG_SURFACE), ("Deep.", BG_DEEP), ("Header.", BG_HEADER),
+                       ("Card.", BG_CARD), ("Warn.", WARN_BG)):
+        style.configure(prefix+"TFrame", background=bg)
+        style.configure(prefix+"TLabel", background=bg, foreground=WARN_FG if prefix == "Warn." else TEXT_PRIMARY)
+    for prefix, bg in (("", BG_SURFACE), ("Card", BG_CARD), ("Header", BG_HEADER)):
+        style.configure(prefix+"Muted.TLabel", background=bg, foreground=TEXT_SECONDARY)
+    style.configure("CardTitle.TLabel", background=BG_CARD, foreground=TEXT_PRIMARY,
+                    font=(FONT_FAMILY, -16, "bold"))
+    style.configure("Gold.TLabel", background=BG_SURFACE, foreground=AK_YELLOW, font=(FONT_FAMILY, -16, "bold"))
+    style.configure("Cyan.TLabel", background=BG_CARD, foreground=AK_CYAN, font=(FONT_FAMILY, -14, "bold"))
 
-    # Base defaults
-    style.configure(
-        ".",
-        font=(FONT_FAMILY, 9),
-        background=BG_SURFACE,
-        foreground=TEXT_PRIMARY,
-        bordercolor=BORDER_SUBTLE,
-        darkcolor=BORDER_SUBTLE,
-        lightcolor=BORDER_SUBTLE,
-        troughcolor=BG_DEEP,
-        focuscolor=CYAN,
-    )
+    for name, fill, edge, ink, hover, pressed, padding in (
+        ("TButton", BG_BUTTON, BORDER_ACCENT, TEXT_PRIMARY, BG_BUTTON_HOVER, BG_BUTTON_PRESS, (10, 4)),
+        ("Accent.TButton", AK_BLUE, AK_BLUE, "#FFFFFF", BG_CTA_HOVER, "#0076AC", (12, 4)),
+        ("Gold.TButton", BG_GOLD_BTN, GOLD_DIM, AK_YELLOW, BG_GOLD_HOVER, BG_DEEP, (11, 4)),
+        ("Ghost.TButton", BG_HEADER, BORDER_SUBTLE, TEXT_SECONDARY, BG_BUTTON_HOVER, BG_DEEP, (9, 4)),
+    ):
+        bold = name in ("Accent.TButton", "Gold.TButton")
+        style.configure(name, background=fill, foreground=ink, bordercolor=edge,
+                        lightcolor=fill, darkcolor=fill, borderwidth=1, relief="solid",
+                        padding=padding, font=(FONT_FAMILY, -14, "bold" if bold else "normal"))
+        states = [("disabled", BG_SURFACE), ("pressed", pressed), ("active", hover)]
+        style.map(name, background=states, lightcolor=states, darkcolor=states,
+                  foreground=[("disabled", TEXT_DIM), ("active", "#FFFFFF")],
+                  bordercolor=[("disabled", BORDER_SUBTLE), ("active", AK_YELLOW if ink == AK_YELLOW else AK_CYAN)],
+                  relief=[("pressed", "solid"), ("active", "solid")])
 
-    # Frame variants
-    style.configure("TFrame", background=BG_SURFACE)
-    style.configure("Deep.TFrame", background=BG_DEEP)
-    style.configure("Header.TFrame", background=BG_HEADER)
-    style.configure("Card.TFrame", background=BG_CARD)
-    style.configure("Warn.TFrame", background=WARN_BG)
+    style.configure("TCheckbutton", background=BG_CARD, foreground=TEXT_PRIMARY,
+                    indicatorbackground=BG_INPUT, indicatorforeground="#FFFFFF",
+                    bordercolor=BORDER_ACCENT, padding=(2, 2))
+    style.map("TCheckbutton", background=[("active", BG_CARD)], foreground=[("active", AK_CYAN)],
+              indicatorbackground=[("selected", AK_BLUE), ("active", BG_CARD_ALT)],
+              indicatorforeground=[("selected", "#FFFFFF")])
+    for name in ("TEntry", "TCombobox"):
+        style.configure(name, fieldbackground=BG_INPUT, background=BG_BUTTON, foreground=TEXT_PRIMARY,
+                        insertcolor=AK_CYAN, arrowcolor=TEXT_SECONDARY, bordercolor=BORDER_ACCENT,
+                        lightcolor=BG_INPUT, darkcolor=BG_INPUT, padding=(6, 4),
+                        selectbackground=BG_SELECTED, selectforeground="#FFFFFF")
+        style.map(name, fieldbackground=[("disabled", BG_SURFACE), ("readonly", BG_INPUT)],
+                  foreground=[("disabled", TEXT_SECONDARY), ("readonly", TEXT_PRIMARY)],
+                  background=[("active", BG_BUTTON_HOVER), ("readonly", BG_BUTTON)],
+                  arrowcolor=[("active", AK_CYAN), ("disabled", TEXT_DIM)],
+                  bordercolor=[("focus", AK_CYAN), ("active", AK_BLUE)])
 
-    # Label variants
-    style.configure("TLabel", background=BG_SURFACE, foreground=TEXT_PRIMARY)
-    style.configure("Deep.TLabel", background=BG_DEEP, foreground=TEXT_PRIMARY)
-    style.configure("Header.TLabel", background=BG_HEADER, foreground=GOLD_BRIGHT)
-    style.configure("HeaderMuted.TLabel", background=BG_HEADER, foreground=TEXT_SECONDARY)
-    style.configure("Card.TLabel", background=BG_CARD, foreground=TEXT_PRIMARY)
-    style.configure("CardTitle.TLabel", background=BG_CARD, foreground=GOLD_BRIGHT,
-                    font=(FONT_FAMILY, 10, "bold"))
-    style.configure("CardMuted.TLabel", background=BG_CARD, foreground=TEXT_SECONDARY)
-    style.configure("Muted.TLabel", background=BG_SURFACE, foreground=TEXT_SECONDARY)
-    style.configure("Gold.TLabel", background=BG_SURFACE, foreground=GOLD_BRIGHT,
-                    font=(FONT_FAMILY, 10, "bold"))
-    style.configure("Cyan.TLabel", background=BG_CARD, foreground=CYAN_BRIGHT,
-                    font=(FONT_FAMILY, 9, "bold"))
-    style.configure("Warn.TLabel", background=WARN_BG, foreground=WARN_FG)
-
-    # Buttons — crisp flat Hextech surfaces with hover & active feedback
-    style.configure(
-        "TButton",
-        background=BG_BUTTON,
-        foreground=TEXT_PRIMARY,
-        bordercolor=BORDER_ACCENT,
-        lightcolor=BORDER_ACCENT,
-        darkcolor=BORDER_SUBTLE,
-        borderwidth=1,
-        relief="flat",
-        padding=(10, 5),
-        font=(FONT_FAMILY, 9),
-    )
-    style.map(
-        "TButton",
-        background=[("disabled", "#0E1B29"), ("pressed", BG_BUTTON_PRESS), ("active", BG_BUTTON_HOVER)],
-        foreground=[("disabled", TEXT_DIM), ("active", "#FFFFFF")],
-        bordercolor=[("active", BORDER_GOLD), ("disabled", BORDER_SUBTLE)],
-    )
-
-    style.configure(
-        "Accent.TButton",
-        background=BG_CTA,
-        foreground="#EAFBF9",
-        bordercolor=CYAN,
-        lightcolor=CYAN,
-        darkcolor="#0E6D68",
-        borderwidth=1,
-        relief="flat",
-        padding=(12, 5),
-        font=(FONT_FAMILY, 9, "bold"),
-    )
-    style.map(
-        "Accent.TButton",
-        background=[("disabled", "#0E242B"), ("pressed", "#113B45"), ("active", BG_CTA_HOVER)],
-        foreground=[("disabled", TEXT_DIM), ("active", "#FFFFFF")],
-        bordercolor=[("active", CYAN_BRIGHT), ("disabled", BORDER_SUBTLE)],
-    )
-
-    style.configure(
-        "Gold.TButton",
-        background=BG_GOLD_BTN,
-        foreground=GOLD_BRIGHT,
-        bordercolor=BORDER_GOLD,
-        lightcolor=BORDER_GOLD,
-        darkcolor=GOLD_DIM,
-        borderwidth=1,
-        relief="flat",
-        padding=(12, 5),
-        font=(FONT_FAMILY, 9, "bold"),
-    )
-    style.map(
-        "Gold.TButton",
-        background=[("disabled", "#1C1A16"), ("pressed", "#2C2312"), ("active", BG_GOLD_HOVER)],
-        foreground=[("disabled", TEXT_DIM), ("active", "#FFF2C8")],
-        bordercolor=[("active", GOLD_BRIGHT), ("disabled", BORDER_SUBTLE)],
-    )
-
-    style.configure(
-        "Ghost.TButton",
-        background=BG_HEADER,
-        foreground=TEXT_SECONDARY,
-        bordercolor=BORDER_SUBTLE,
-        lightcolor=BORDER_SUBTLE,
-        darkcolor=BORDER_SUBTLE,
-        borderwidth=1,
-        relief="flat",
-        padding=(9, 4),
-        font=(FONT_FAMILY, 9),
-    )
-    style.map(
-        "Ghost.TButton",
-        background=[("pressed", BG_DEEP), ("active", BG_CARD_ALT)],
-        foreground=[("active", GOLD_BRIGHT)],
-        bordercolor=[("active", BORDER_GOLD)],
-    )
-
-    # Checkbutton
-    style.configure(
-        "TCheckbutton",
-        background=BG_CARD,
-        foreground=TEXT_PRIMARY,
-        indicatorbackground=BG_INPUT,
-        indicatorforeground=CYAN_BRIGHT,
-        bordercolor=BORDER_ACCENT,
-        padding=(2, 3),
-    )
-    style.map(
-        "TCheckbutton",
-        background=[("active", BG_CARD)],
-        foreground=[("active", GOLD_BRIGHT)],
-        indicatorbackground=[("selected", "#13474D"), ("active", BG_CARD_ALT)],
-        indicatorforeground=[("selected", CYAN_BRIGHT)],
-    )
-
-    # Entry & Combobox — crisp light text on dark obsidian input!
-    style.configure(
-        "TEntry",
-        fieldbackground=BG_INPUT,
-        foreground=TEXT_PRIMARY,
-        insertcolor=GOLD_BRIGHT,
-        bordercolor=BORDER_ACCENT,
-        lightcolor=BORDER_ACCENT,
-        darkcolor=BORDER_SUBTLE,
-        padding=(6, 4),
-    )
-    style.map(
-        "TEntry",
-        bordercolor=[("focus", CYAN), ("active", BORDER_GOLD)],
-        fieldbackground=[("disabled", BG_SURFACE)],
-    )
-
-    style.configure(
-        "TCombobox",
-        fieldbackground=BG_INPUT,
-        background=BG_BUTTON,
-        foreground=TEXT_PRIMARY,
-        arrowcolor=GOLD_BRIGHT,
-        bordercolor=BORDER_ACCENT,
-        lightcolor=BORDER_ACCENT,
-        darkcolor=BORDER_SUBTLE,
-        selectbackground="#1B4658",
-        selectforeground=GOLD_BRIGHT,
-        padding=(6, 4),
-    )
-    style.map(
-        "TCombobox",
-        fieldbackground=[("readonly", BG_INPUT), ("disabled", BG_SURFACE)],
-        foreground=[("readonly", TEXT_PRIMARY), ("disabled", TEXT_DIM)],
-        background=[("active", BG_BUTTON_HOVER), ("readonly", BG_BUTTON)],
-        arrowcolor=[("active", "#FFFFFF"), ("disabled", TEXT_DIM)],
-        bordercolor=[("focus", CYAN), ("active", BORDER_GOLD)],
-    )
-
-    # Notebook — sleek dark Hextech tab bar with burnished gold active accent
-    style.configure(
-        "TNotebook",
-        background=BG_DEEP,
-        bordercolor=BORDER_SUBTLE,
-        lightcolor=BORDER_SUBTLE,
-        darkcolor=BG_DEEP,
-        borderwidth=0,
-        tabmargins=(0, 0, 0, 0),
-    )
-    style.configure(
-        "TNotebook.Tab",
-        background=BG_HEADER,
-        foreground=TEXT_SECONDARY,
-        bordercolor=BORDER_SUBTLE,
-        lightcolor=BORDER_SUBTLE,
-        darkcolor=BG_DEEP,
-        padding=(18, 8),
-        borderwidth=1,
-        font=(FONT_FAMILY, 9, "bold"),
-    )
-    style.map(
-        "TNotebook.Tab",
-        background=[("selected", BG_SURFACE), ("active", BG_CARD)],
-        foreground=[("selected", GOLD_BRIGHT), ("active", TEXT_PRIMARY)],
-        bordercolor=[("selected", BORDER_GOLD), ("active", BORDER_ACCENT)],
-        lightcolor=[("selected", BORDER_GOLD), ("active", BORDER_ACCENT)],
-        darkcolor=[("selected", BORDER_SUBTLE), ("active", BG_DEEP)],
-        expand=[("selected", (0, 2, 0, 0))],
-    )
-
-    # Treeview — generous row height, clean header, crisp selection highlight
-    style.configure(
-        "Treeview",
-        background=BG_CARD,
-        fieldbackground=BG_CARD,
-        foreground=TEXT_PRIMARY,
-        bordercolor=BORDER_SUBTLE,
-        lightcolor=BORDER_SUBTLE,
-        darkcolor=BORDER_SUBTLE,
-        borderwidth=1,
-        relief="flat",
-        rowheight=30,
-        font=(FONT_FAMILY, 9),
-    )
-    style.map(
-        "Treeview",
-        background=[("selected", "#194055")],
-        foreground=[("selected", "#FFFFFF")],
-    )
-    style.configure(
-        "Treeview.Heading",
-        background=BG_HEADER,
-        foreground=GOLD_BRIGHT,
-        bordercolor=BORDER_SUBTLE,
-        lightcolor=BORDER_SUBTLE,
-        darkcolor=BORDER_SUBTLE,
-        relief="flat",
-        padding=(6, 6),
-        font=(FONT_FAMILY, 9, "bold"),
-    )
-    style.map(
-        "Treeview.Heading",
-        background=[("active", "#15263B")],
-        foreground=[("active", "#FFF0C2")],
-    )
-
-    # Dark slim scrollbars
-    style.configure(
-        "Vertical.TScrollbar",
-        background="#213A52",
-        troughcolor=BG_DEEP,
-        bordercolor=BG_DEEP,
-        arrowcolor=TEXT_SECONDARY,
-        lightcolor="#213A52",
-        darkcolor="#213A52",
-        gripcount=0,
-        arrowsize=11,
-    )
-    style.map(
-        "Vertical.TScrollbar",
-        background=[("pressed", CYAN), ("active", "#2E5070")],
-        arrowcolor=[("active", GOLD_BRIGHT)],
-    )
-
-    # PanedWindow sash
+    _notebook_tabs(root, style)
+    style.configure("Treeview", background=BG_CARD, fieldbackground=BG_CARD, foreground=TEXT_PRIMARY,
+                    bordercolor=BORDER_SUBTLE, lightcolor=BG_CARD, darkcolor=BG_CARD,
+                    borderwidth=0, relief="flat", rowheight=30, font=(FONT_FAMILY, -14))
+    style.map("Treeview", background=[("selected", BG_SELECTED)], foreground=[("selected", "#FFFFFF")])
+    style.configure("Treeview.Heading", background=BG_HEADER, foreground=TEXT_SECONDARY,
+                    bordercolor=BORDER_SUBTLE, lightcolor=BG_HEADER, darkcolor=BG_HEADER,
+                    relief="flat", padding=(4, 5), font=(FONT_FAMILY, -13, "bold"))
+    style.map("Treeview.Heading", background=[("active", BG_BUTTON)], foreground=[("active", TEXT_PRIMARY)])
+    style.configure("Vertical.TScrollbar", background=BORDER_ACCENT, troughcolor=BG_INPUT,
+                    bordercolor=BG_INPUT, arrowcolor=TEXT_SECONDARY, lightcolor=BORDER_ACCENT,
+                    darkcolor=BORDER_ACCENT, gripcount=0, arrowsize=12)
+    style.map("Vertical.TScrollbar", background=[("pressed", AK_BLUE), ("active", TEXT_DIM)],
+              arrowcolor=[("active", "#FFFFFF")])
     style.configure("TPanedwindow", background=BG_SURFACE)
-    style.configure("Sash", sashthickness=5, sashrelief="flat", background=BORDER_SUBTLE)
-
+    style.configure("Sash", sashthickness=6, sashrelief="flat", background=BORDER_SUBTLE)
     return style
 
 
-def make_card(parent, pad=(12, 10), border=BORDER_SUBTLE, bg=BG_CARD):
-    """Create a crisp 1px-bordered Hextech card container and return (outer, inner)."""
+def make_card(parent, pad=(12, 10), border=BORDER_SUBTLE, bg=BG_CARD, *, accent=AK_CYAN):
+    """Square 1px frame with an optional inset identification stripe."""
     outer = tk.Frame(parent, bg=border, bd=0, highlightthickness=0)
-    inner = ttk.Frame(outer, style="Card.TFrame", padding=pad)
-    if bg != BG_CARD:
+    if accent:
+        tk.Frame(outer, width=3, bg=accent).pack(side="left", fill="y", padx=(1, 0), pady=1)
+    if bg == BG_CARD:
+        inner = ttk.Frame(outer, style="Card.TFrame", padding=pad)
+    else:
         inner = tk.Frame(outer, bg=bg, bd=0, highlightthickness=0, padx=pad[0], pady=pad[1])
-    inner.pack(fill="both", expand=True, padx=1, pady=1)
+    inner.pack(fill="both", expand=True, padx=(0 if accent else 1, 1), pady=1)
     return outer, inner
 
 
 def style_treeview_tags(tree):
-    """Register standard Hextech zebra & semantic color tags on a Treeview."""
+    """Register alternating row & semantic color tags on a Treeview."""
     tree.tag_configure("even", background=BG_CARD)
     tree.tag_configure("odd", background=BG_CARD_ALT)
-    tree.tag_configure("me", background="#1A3244", foreground=GOLD_BRIGHT)
-    tree.tag_configure("pinned", background="#24291E", foreground=GOLD_BRIGHT)
-    tree.tag_configure("hidden_row", background=BG_CARD, foreground=TEXT_DIM)
+    tree.tag_configure("me", background=BG_SELECTED, foreground=AK_CYAN)
+    tree.tag_configure("pinned", background=BG_GOLD_BTN, foreground=GOLD_BRIGHT)
+    tree.tag_configure("hidden_row", background=BG_CARD, foreground=TEXT_SECONDARY)
     for grade, color in GRADE_COLORS.items():
         tree.tag_configure(f"grade_{grade}", foreground=color)

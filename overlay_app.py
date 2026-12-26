@@ -14,8 +14,6 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 import webbrowser
 
-from PIL import Image, ImageTk
-
 from augment_scanner import GameLayout, enable_dpi, foreground_layout
 from bench_sniper import BenchConfig
 from bench_ui import BenchPanel
@@ -38,9 +36,9 @@ from shop_ui import ShopWindow
 from tft_data import TFTStore
 from tft_guide import TFTGuide
 from tft_scanner import TFTCalibration, TFTLayout, demo_frame
-from ui_theme import (BG_BUTTON, BG_CARD, BG_CARD_ALT, BG_DEEP, BG_HEADER, BG_INPUT, BG_SURFACE,
-                      BORDER_ACCENT, BORDER_GOLD, BORDER_SUBTLE, CYAN, CYAN_BRIGHT, FONT_FAMILY,
-                      GOLD_BRIGHT, GOLD_DIM, GRADE_COLORS, TEXT_DIM, TEXT_PRIMARY, TEXT_SECONDARY,
+from ui_theme import (AK_YELLOW, BG_BUTTON, BG_CARD, BG_DEEP, BG_HEADER, BG_INPUT, BG_SURFACE,
+                      BORDER_ACCENT, BORDER_GOLD, BORDER_SUBTLE, CYAN, CYAN_BRIGHT, FONT_FAMILY, FONT_MONO,
+                      GOLD_BRIGHT, GOLD_DIM, GRADE_COLORS, TEXT_PRIMARY, TEXT_SECONDARY,
                       WARN_BG, WARN_BORDER, WARN_FG, configure_theme, make_card, style_titlebar,
                       style_treeview_tags)
 from windows_access import LOW_INTEGRITY_FIX, LOW_INTEGRITY_NOTICE, is_low_integrity, local_low_folder
@@ -243,15 +241,17 @@ class App:
         self.timer = root.after(40, self.tick)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
-    def _sync_mode_pills(self, *_):
+    def _sync_mode_buttons(self, *_):
         current = self.profile_choice.get()
         for key, btn in self.mode_buttons.items():
             active = PROFILE_NAMES[key] == current
             btn.configure(
-                bg="#143A49" if active else BG_CARD,
-                fg=GOLD_BRIGHT if active else TEXT_SECONDARY,
-                highlightbackground=CYAN if active else BORDER_SUBTLE,
+                bg=TEXT_PRIMARY if active else BG_CARD,
+                fg=BG_DEEP if active else TEXT_SECONDARY,
+                activeforeground=BG_DEEP if active else "#FFFFFF",
+                activebackground=TEXT_PRIMARY if active else BG_BUTTON,
             )
+            btn.master.configure(bg=AK_YELLOW if active else BORDER_SUBTLE)
 
     def setup_ui(self, tft_settings):
         root = self.root
@@ -263,45 +263,53 @@ class App:
         configure_theme(root)
         style_titlebar(root)
 
-        # Signature 2px Hextech Gold top accent line
-        tk.Frame(root, bg=BORDER_GOLD, height=2, bd=0).pack(fill="x")
-
-        # Top Command Header (always visible, including compact mode)
-        head = ttk.Frame(root, style="Header.TFrame", padding=(14, 9))
+        head = ttk.Frame(root, style="Header.TFrame", padding=(12, 5))
         head.pack(fill="x")
-        self._header_logo = None
-        if ICON_PNG.is_file():
-            try:
-                logo = Image.open(ICON_PNG).resize((22, 22), Image.Resampling.LANCZOS)
-                self._header_logo = ImageTk.PhotoImage(logo, master=root)
-                tk.Label(head, image=self._header_logo, bg=BG_HEADER, bd=0).pack(side="left", padx=(0, 8))
-            except Exception:
-                pass
+        # Keep the status and expand button visible when the terminal is folded.
+        self.brand = tk.Canvas(head, width=183, height=32, bg=BG_HEADER, highlightthickness=0)
+        self.brand.pack(side="left", padx=(0, 12))
+        for x, color in ((0, CYAN_BRIGHT), (9, TEXT_PRIMARY), (18, TEXT_PRIMARY)):
+            self.brand.create_polygon(x, 26, x+10, 5, x+16, 5, x+6, 26, fill=color)
+        self.brand.create_text(43, 16, anchor="w", text="PRTS", fill=TEXT_PRIMARY,
+                               font=(FONT_MONO, -20, "bold"))
+        self.brand.create_text(95, 16, anchor="w", text="// ARAM", fill=CYAN_BRIGHT,
+                               font=(FONT_MONO, -14, "bold"))
+        self.brand.create_line(181, 5, 181, 27, fill=BORDER_ACCENT)
+        self.sys_label = tk.Label(head, text="SYS", font=(FONT_MONO, -12, "bold"),
+                                  bg=AK_YELLOW, fg=BG_DEEP, bd=0, padx=5, pady=1)
+        self.sys_label.pack(side="left", padx=(0, 8))
         ttk.Button(head, text="紧凑 / 展开", style="Ghost.TButton",
                    command=self.toggle_compact).pack(side="right", padx=(8, 0))
-        ttk.Label(head, textvariable=self.status, style="Header.TLabel", anchor="w",
-                  font=(FONT_FAMILY, 10, "bold")).pack(side="left", fill="x", expand=True)
+        self.version_label = tk.Label(head, text="TERMINAL  "+portable_update.VERSION,
+                                      bg=BG_HEADER, fg=TEXT_SECONDARY, font=(FONT_MONO, -12))
+        self.version_label.pack(side="right", padx=4)
+        self.status_label = ttk.Label(head, textvariable=self.status, style="Header.TLabel", anchor="w",
+                                      font=(FONT_FAMILY, -15, "bold"))
+        self.status_label.pack(side="left", fill="x", expand=True)
+        rule = tk.Frame(root, bg=BORDER_ACCENT, height=1)
+        rule.pack(fill="x")
+        tk.Frame(rule, bg=AK_YELLOW, width=56).place(x=0, y=0, relheight=1)
+        tk.Frame(rule, bg=CYAN_BRIGHT, width=140).place(x=56, y=0, relheight=1)
 
-        # Segmented Pill Mode Bar (always visible in compact mode too)
-        modes = tk.Frame(root, bg=BG_DEEP, padx=14, pady=6)
+        modes = tk.Frame(root, bg=BG_DEEP, padx=12, pady=5)
         modes.pack(fill="x")
-        tk.Label(modes, text="识别模式", bg=BG_DEEP, fg=TEXT_DIM,
-                 font=(FONT_FAMILY, 8, "bold")).pack(side="left", padx=(0, 10))
+        tk.Label(modes, text="识别模式", bg=BG_DEEP, fg=TEXT_SECONDARY,
+                 font=(FONT_FAMILY, -13, "bold")).pack(side="left", padx=(0, 10))
         self.mode_buttons = {}
         for key, caption in zip(USER_PROFILES, ("自动", "海斗", "云顶标准", "云顶双人")):
+            block = tk.Frame(modes, bg=BORDER_SUBTLE)
+            block.pack(side="left", padx=(0, 4))
             button = tk.Radiobutton(
-                modes, text=caption, variable=self.profile_choice,
+                block, text=caption, variable=self.profile_choice,
                 value=PROFILE_NAMES[key], command=self.change_profile,
-                indicatoron=False, relief="flat", bd=0, padx=13, pady=3,
-                bg=BG_CARD, fg=TEXT_SECONDARY, selectcolor="#143A49",
-                activebackground="#193A4C", activeforeground=GOLD_BRIGHT,
-                highlightthickness=1, highlightbackground=BORDER_SUBTLE,
-                font=(FONT_FAMILY, 9, "bold"), cursor="hand2",
+                indicatoron=False, relief="flat", offrelief="flat", bd=0, padx=16, pady=3,
+                selectcolor=TEXT_PRIMARY, highlightthickness=0,
+                font=(FONT_FAMILY, -14, "bold"), cursor="hand2",
             )
-            button.pack(side="left", padx=(0, 6))
+            button.pack(pady=(0, 2))
             self.mode_buttons[key] = button
-        self.profile_choice.trace_add("write", self._sync_mode_pills)
-        self._sync_mode_pills()
+        self.profile_choice.trace_add("write", self._sync_mode_buttons)
+        self._sync_mode_buttons()
         self.report_actions = tk.Frame(modes, bg=BG_DEEP)
         self.report_actions.pack(side="right")
         ttk.Button(self.report_actions, text="查看上局总结", style="Ghost.TButton", command=self.previous_report).pack(side="right")
@@ -312,10 +320,10 @@ class App:
         if self.low_integrity:
             warn_outer = tk.Frame(root, bg=WARN_BORDER, bd=0)
             warn_outer.pack(fill="x", padx=12, pady=(6, 0))
-            warning = ttk.Frame(warn_outer, style="Warn.TFrame", padding=(10, 6))
+            warning = ttk.Frame(warn_outer, style="Warn.TFrame", padding=(10, 3))
             warning.pack(fill="x", padx=1, pady=1)
             ttk.Label(warning, text="⚠  " + LOW_INTEGRITY_NOTICE, style="Warn.TLabel",
-                      font=(FONT_FAMILY, 9, "bold")).pack(side="left")
+                      font=(FONT_FAMILY, -14, "bold")).pack(side="left")
             ttk.Button(warning, text="查看修复方法", style="Gold.TButton",
                        command=self.show_integrity_help).pack(side="right")
 
@@ -338,15 +346,18 @@ class App:
         self.team, self.build, self.settings, self.tft_tab = [
             ttk.Frame(self.book, padding=(12, 10)) for _ in range(4)
         ]
-        for frame, name in ((self.team, "选人队伍"), (self.build, "英雄与出装"),
-                            (self.tft_tab, "云顶阵容"), (self.settings, "演示与设置")):
-            self.book.add(frame, text=name)
+        pages = ((self.team, "选人队伍"), (self.build, "英雄与出装"),
+                 (self.tft_tab, "云顶阵容"), (self.settings, "演示与设置"))
+        for index, (frame, name) in enumerate(pages, 1):
+            self.book.add(frame, text=f"{index:02}    {name}")
 
         # ── Tab 1: 选人队伍 ────────────────────────────────────────────────
-        team_kpi_outer, team_kpi = make_card(self.team, pad=(12, 9), border=BORDER_ACCENT)
+        team_kpi_outer, team_kpi = make_card(self.team, pad=(12, 10), border=BORDER_ACCENT, accent=AK_YELLOW)
         team_kpi_outer.pack(fill="x", pady=(0, 8))
+        tk.Label(team_kpi, text="SQUAD", font=(FONT_MONO, -13, "bold"), bg=BG_HEADER,
+                 fg=AK_YELLOW, padx=7, pady=3).pack(side="left", padx=(0, 10))
         ttk.Label(team_kpi, textvariable=self.team_text, style="CardTitle.TLabel",
-                  font=(FONT_FAMILY, 11, "bold")).pack(side="left")
+                  font=(FONT_FAMILY, -18, "bold")).pack(side="left")
         for site in ("aramkit.cn", "hexdata.com.cn"):
             ttk.Button(team_kpi, text=site + " ↗", style="Ghost.TButton",
                        command=lambda s=site: webbrowser.open("https://" + s)).pack(side="right", padx=(6, 0))
@@ -359,6 +370,8 @@ class App:
             center_cols={"估算分", "分段", "近期胜率", "样本 / 置信", "状态"},
         )
 
+        ttk.Style(root).configure("Squad.Treeview", rowheight=34 if self.low_integrity else 40)
+        self.team_tree.configure(style="Squad.Treeview")
         self.bench = BenchPanel(self, BenchConfig.load(self.data.heroes, self.settings_path, SETTINGS))
 
         # ── Tab 2: 英雄与出装 ──────────────────────────────────────────────
@@ -383,12 +396,12 @@ class App:
         self.hero_source = ttk.Label(hero_bar, style="CardMuted.TLabel")
         self.hero_source.pack(side="left", padx=(10, 0))
 
-        # Live owned / target items pill strip
+        # Recessed inventory strip
         equip_strip = tk.Frame(build_card, bg=BG_HEADER, padx=10, pady=5,
                                highlightthickness=1, highlightbackground=BORDER_SUBTLE)
         equip_strip.pack(fill="x", pady=(7, 7))
         tk.Label(equip_strip, textvariable=self.build_text, bg=BG_HEADER, fg=GOLD_BRIGHT,
-                 font=(FONT_FAMILY, 9, "bold"), anchor="w", wraplength=750, justify="left").pack(fill="x")
+                 font=(FONT_FAMILY, -14, "bold"), anchor="w", wraplength=750, justify="left").pack(fill="x")
 
         bar = ttk.Frame(build_card, style="Card.TFrame")
         bar.pack(fill="x")
@@ -396,7 +409,7 @@ class App:
         self.item_choices = {f"{v['name']} · {k}": k for k, v in self.data.items.items()}
         self.item = ttk.Combobox(bar, values=sorted(self.item_choices), width=22)
         self.item.pack(side="left", padx=(4, 5))
-        ttk.Button(bar, text="添加目标", command=self.add_item).pack(side="left")
+        ttk.Button(bar, text="添加目标", style="Gold.TButton", command=self.add_item).pack(side="left")
         self.remove = ttk.Combobox(bar, state="readonly", width=18)
         self.remove.pack(side="left", padx=(12, 5))
         ttk.Button(bar, text="移除目标", style="Ghost.TButton", command=self.remove_item).pack(side="left")
@@ -413,7 +426,7 @@ class App:
         ttk.Label(legend, text="英雄符文参考  ·  选取率按结算持有统计（双击行查看完整依据）",
                   style="Muted.TLabel").pack(side="left")
         shop_link = tk.Label(legend, text="出装侧栏显隐 · Alt+S", bg=BG_SURFACE, fg=CYAN_BRIGHT,
-                             font=(FONT_FAMILY, 9), bd=0, cursor="hand2")
+                             font=(FONT_FAMILY, -14), bd=0, cursor="hand2")
         shop_link.pack(side="right")
         shop_link.bind("<Button-1>", lambda _: self.toggle_shop() if self.shop_allowed() or
                        self.mode == "demo_shop" else self.demo_shop())
@@ -426,7 +439,7 @@ class App:
             center_cols={"评级", "胜率", "选取率", "场次"},
         )
 
-        ttk.Style(root).configure("Runes.Treeview", rowheight=26 if self.low_integrity else 31)
+        ttk.Style(root).configure("Runes.Treeview", rowheight=27 if self.low_integrity else 30)
         self.table.configure(style="Runes.Treeview")
         self.table.bind("<Double-1>", self.show_reason)
 
@@ -443,6 +456,7 @@ class App:
             ttk.Button(tft_bar, text=caption, style=btn_style, command=action).pack(
                 side=side, padx=(0, 6) if side == "left" else (6, 0)
             )
+        ttk.Style(root).configure("Guides.Treeview", rowheight=30 if self.low_integrity else 28)
         self.guide = TFTGuide(root, self.tft_tab, self.tft_data, tft_settings, self.pin_changed,
                               lambda _: self.save_settings())
 
@@ -476,7 +490,7 @@ class App:
         ttk.Label(sync_line, textvariable=self.sync_status, style="Card.TLabel", wraplength=270
                   ).pack(side="left", fill="x", expand=True)
 
-        demo_outer, demo_card = make_card(self.settings, pad=(12, 4))
+        demo_outer, demo_card = make_card(self.settings, pad=(12, 5), accent=AK_YELLOW)
         demo_outer.pack(fill="x", pady=(0, 4))
 
         btn_row = ttk.Frame(demo_card, style="Card.TFrame")
@@ -500,11 +514,12 @@ class App:
         ttk.Label(opt_row, text="标注偏移（像素）", style="CardMuted.TLabel").pack(side="left", padx=(18, 2))
         ttk.Label(opt_row, textvariable=self.offset, width=4, style="Cyan.TLabel").pack(side="left")
         tk.Scale(opt_row, from_=-180, to=180, variable=self.offset, orient="horizontal",
-                 length=140, showvalue=False, bg=BG_CARD, fg=GOLD_BRIGHT, troughcolor=BG_INPUT,
+                 length=140, showvalue=False, bg=CYAN_BRIGHT, fg=GOLD_BRIGHT, troughcolor=BG_INPUT,
+                 sliderrelief="flat", sliderlength=16, width=12,
                  activebackground=CYAN, highlightthickness=0, bd=0,
                  command=lambda _: self.setting_changed()).pack(side="left")
 
-        hud_outer, hud = make_card(self.settings, pad=(10, 4), border=BORDER_ACCENT)
+        hud_outer, hud = make_card(self.settings, pad=(10, 5), border=BORDER_ACCENT, accent=TEXT_SECONDARY)
         hud_outer.pack(fill="x", pady=(0, 4))
         tools = ttk.Frame(hud, style="Card.TFrame")
         tools.pack(fill="x")
@@ -519,27 +534,30 @@ class App:
         prefs.pack(fill="x", pady=(4, 0))
         for label, var in (("对局结束自动弹出赛后总结", self.auto_report), ("30 秒后自动收起", self.timed_report)):
             ttk.Checkbutton(prefs, text=label, variable=var, command=self.save_settings).pack(side="left", padx=(0, 20))
-        ttk.Label(prefs, text="Alt+D 切换流派  ·  拖动侧栏标题可移位", style="CardMuted.TLabel").pack(side="right")
+        ttk.Label(prefs, text="拖动侧栏标题可调整位置", style="CardMuted.TLabel").pack(side="right")
 
         bottom = ttk.Frame(self.settings)
         bottom.pack(fill="both", expand=True)
         bottom.rowconfigure(0, weight=1)
         bottom.columnconfigure(0, weight=1, uniform="summary")
         bottom.columnconfigure(1, weight=1, uniform="summary")
-        diag_outer, diag_card = make_card(bottom, pad=(10, 6))
+        diag_outer, diag_card = make_card(bottom, pad=(10, 7), accent=BORDER_ACCENT)
         diag_outer.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
         diag_head = ttk.Frame(diag_card, style="Card.TFrame")
         diag_head.pack(fill="x", pady=(0, 3))
         ttk.Label(diag_head, text="运行状态与识别诊断", style="CardTitle.TLabel").pack(side="left")
-        ttk.Button(diag_head, text="保存识别诊断包", style="Accent.TButton",
+        ttk.Button(diag_head, text="保存识别诊断包", style="Ghost.TButton",
                    command=self.save_diagnostic).pack(side="right")
         status_well = tk.Frame(diag_card, bg=BG_HEADER, padx=10, pady=3,
                                highlightthickness=1, highlightbackground=BORDER_SUBTLE)
         status_well.pack(fill="x")
         tk.Label(status_well, textvariable=self.scan_status, bg=BG_HEADER, fg=CYAN_BRIGHT,
-                 font=(FONT_FAMILY, 9), anchor="w", justify="left", wraplength=340).pack(fill="x")
+                 font=(FONT_FAMILY, -14), anchor="w", justify="left", wraplength=340).pack(fill="x")
 
-        keys_outer, keys_card = make_card(bottom, pad=(10, 6))
+        ttk.Label(diag_card, text="识别异常时按 F6 重试，或导出诊断包查看取样记录。",
+                  style="CardMuted.TLabel", wraplength=350).pack(anchor="w", pady=(6, 0))
+
+        keys_outer, keys_card = make_card(bottom, pad=(10, 7), accent=BORDER_ACCENT)
         keys_outer.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
         ttk.Label(keys_card, text="全局快捷键速查", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 5))
         grid = ttk.Frame(keys_card, style="Card.TFrame")
@@ -552,15 +570,24 @@ class App:
             ("F10", "主面板穿透"),
             ("F11", "攻略卡穿透"),
         )
+        for c in range(3):
+            grid.columnconfigure(c, weight=1, uniform="hotkey")
         for idx, (hotkey, desc) in enumerate(shortcuts):
             r, c = divmod(idx, 3)
             cell = ttk.Frame(grid, style="Card.TFrame")
             cell.grid(row=r, column=c, sticky="w", padx=(0, 6), pady=2)
             tk.Label(cell, text=hotkey, width=3, bg=BG_HEADER, fg=GOLD_BRIGHT,
-                     font=(FONT_FAMILY, 8, "bold"), highlightthickness=1,
+                     font=(FONT_MONO, -14, "bold"), highlightthickness=1,
                      highlightbackground=GOLD_DIM, pady=1).pack(side="left", padx=(0, 3))
             tk.Label(cell, text=desc, bg=BG_CARD, fg=TEXT_SECONDARY,
-                     font=(FONT_FAMILY, 9)).pack(side="left")
+                     font=(FONT_FAMILY, -14)).pack(side="left")
+
+        alt = ttk.Frame(keys_card, style="Card.TFrame")
+        alt.pack(fill="x", pady=(5, 0))
+        for hotkey, desc in (("Alt+S", "出装侧栏显隐"), ("Alt+D", "轮换流派")):
+            tk.Label(alt, text=hotkey, bg=BG_HEADER, fg=CYAN_BRIGHT, padx=6, pady=2,
+                     font=(FONT_MONO, -14, "bold")).pack(side="left", padx=(0, 5))
+            ttk.Label(alt, text=desc, style="CardMuted.TLabel").pack(side="left", padx=(0, 18))
 
     @staticmethod
     def tree(parent, cols, widths, height, scroll=False, center_cols=()):
@@ -571,7 +598,7 @@ class App:
         tree = ttk.Treeview(frame, columns=cols, show="headings", height=height)
         style_treeview_tags(tree)
         for col, width in zip(cols, widths):
-            tree.heading(col, text=col)
+            tree.heading(col, text=col, anchor="center" if col in center_cols else "w")
             tree.column(col, width=width, minwidth=36,
                         anchor="center" if col in center_cols else "w")
         if scroll:
@@ -663,6 +690,7 @@ class App:
             parts.append(s.note)
         if self.locked:
             parts.append("已锁定")
+        self.sys_label.configure(bg=CYAN_BRIGHT if s.lcu_connected or s.live else AK_YELLOW)
         self.status.set(" · ".join(parts))
         if self.compact and time.monotonic() < self.compact_feedback[1]:
             self.status.set(self.compact_feedback[0])
@@ -1392,12 +1420,16 @@ class App:
         self.compact = not self.compact
         if self.compact:
             self.report_actions.pack_forget()
+            self.brand.pack_forget()
+            self.version_label.pack_forget()
             self.full_geometry = self.root.geometry()
             self.body.pack_forget()
-            self.root.geometry("580x126" if self.low_integrity else "500x84")
+            self.root.geometry("580x138" if self.low_integrity else "500x88")
         else:
             self.body.pack(fill="both", expand=True)
             self.report_actions.pack(side="right")
+            self.brand.pack(side="left", padx=(0, 12), before=self.sys_label)
+            self.version_label.pack(side="right", padx=4, before=self.status_label)
             self.root.geometry(self.full_geometry)
 
     def toggle_lock(self):

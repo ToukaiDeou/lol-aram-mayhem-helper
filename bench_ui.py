@@ -5,7 +5,7 @@ from tkinter import messagebox, ttk
 
 from bench_sniper import DELAYS, search_heroes
 from game_profiles import TFT_PROFILES
-from ui_theme import (BG_CARD, BG_INPUT, BORDER_ACCENT, CYAN_BRIGHT, FONT_FAMILY,
+from ui_theme import (BG_CARD, BG_DEEP, BG_INPUT, BG_SELECTED, BORDER_ACCENT, CYAN_BRIGHT, FONT_FAMILY,
                       GOLD_BRIGHT, TEXT_PRIMARY, make_card, style_titlebar)
 
 MODES = ("关闭", "仅高亮 + 提示音", "自动换取")
@@ -97,10 +97,10 @@ class BenchPanel:
         self.names.clear()
         for i, (name, hit) in enumerate([("替补席", False), *(names or [("—", False)])]):
             label = tk.Label(self.strip, text=("★ " if hit else "") + name, bd=0, padx=4, pady=2,
-                             bg="#44371F" if hit else BG_CARD,
-                             fg=GOLD_BRIGHT if hit else CYAN_BRIGHT if i == 0 else TEXT_PRIMARY,
-                             font=(FONT_FAMILY, 9, "bold" if hit or not i else "normal"))
-            label.grid(row=max(i-1, 0)//5, column=(i-1)%5+1 if i else 0, sticky="w", padx=(0, 10))
+                             bg=GOLD_BRIGHT if hit else BG_CARD if not i else BG_INPUT,
+                             fg=BG_DEEP if hit else CYAN_BRIGHT if i == 0 else TEXT_PRIMARY,
+                             font=(FONT_FAMILY, -14, "bold" if hit or not i else "normal"))
+            label.grid(row=max(i-1, 0)//5, column=(i-1)%5+1 if i else 0, sticky="ew", padx=(0, 8), pady=1)
             self.names.append(label)
 
     def open(self):
@@ -112,7 +112,7 @@ class BenchPanel:
         win.transient(self.app.root)
         win.resizable(False, False)
         style_titlebar(win)
-        outer, card = make_card(win, pad=(16, 14), border=BORDER_ACCENT)
+        outer, card = make_card(win, pad=(16, 14), border=BORDER_ACCENT, accent=GOLD_BRIGHT)
         outer.pack(fill="both", expand=True)
         ttk.Label(card, text="愿望单   ·   上方优先，修改即时保存", style="CardTitle.TLabel").pack(anchor="w")
         top = ttk.Frame(card, style="Card.TFrame")
@@ -128,7 +128,7 @@ class BenchPanel:
             pane.pack(side="left", fill="both", expand=True, padx=(0, 6))
             ttk.Label(pane, text=title, style="CardMuted.TLabel").pack(anchor="w", pady=(0, 5))
             box = tk.Listbox(pane, height=10, width=27, font=(FONT_FAMILY, 10), activestyle="none",
-                             bg=BG_INPUT, fg=TEXT_PRIMARY, selectbackground="#17495B", selectforeground=GOLD_BRIGHT,
+                             bg=BG_INPUT, fg=TEXT_PRIMARY, selectbackground=BG_SELECTED, selectforeground=TEXT_PRIMARY,
                              exportselection=False, borderwidth=0, highlightthickness=0)
             scroll = ttk.Scrollbar(pane, command=box.yview)
             scroll.pack(side="right", fill="y")
