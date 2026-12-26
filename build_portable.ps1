@@ -29,6 +29,10 @@ if (!$Version) {
     if ($Tags.Count -ne 1 -or $Dirty) { throw 'Use a clean vX.Y tag for release or specify -Version for a local build.' }
     $Version = $Tags[0]
 }
+$ProgramVersion = 'v1.6.1'
+if (!$Dirty -and ($Tags -ccontains $Version) -and ($Version -cne $ProgramVersion -or !(Select-String -LiteralPath (Join-Path $ProjectDir 'portable_update.py') -SimpleMatch ('VERSION = "' + $ProgramVersion + '"')))) {
+    throw 'Build tag must match the portable updater version'
+}
 $Release = !$Dirty -and ($Tags -ccontains $Version)
 if (!$Release) { Write-Warning 'Local build: old versions will be kept.' }
 if ($Dirty) { $Commit += '-dirty' }
@@ -73,6 +77,9 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed ($LASTEXITCODE)" }
 
 Write-Host "[3/4] Copying bundled runtime data & assets..."
 $BundleDir = Join-Path $BuildRoot "dist\$AppName"
+$Compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $Compiler /nologo /target:winexe /codepage:65001 "/out:$BundleDir\PortableUpdate.exe" (Join-Path $ProjectDir 'launcher\portable_update.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Failed to build portable update helper' }
 $BundledCache = Join-Path $BundleDir 'cache'
 Push-Location $ProjectDir
 try {
@@ -148,7 +155,9 @@ try {
     Remove-ChildDirectory $OutDist $Staged
 }
 if (Test-Path -LiteralPath $Backup) {
-    $Running = Get-Process -Name $AppName -ErrorAction SilentlyContinue
+    $Running = Get-Process -Name $AppName -ErrorAction SilentlyContinue | Where-Object {
+        !$_.Path -or $_.Path.StartsWith("$OutFolder\", 'OrdinalIgnoreCase') -or $_.Path.StartsWith("$Backup\", 'OrdinalIgnoreCase')
+    }
     if ($Running) { Write-Warning "Old helper is open. Previous folder retained: $Backup" }
     else { Remove-ChildDirectory $OutDist $Backup }
 }

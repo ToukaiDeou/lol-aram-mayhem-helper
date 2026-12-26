@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Archive = "$PSScriptRoot\..\dist\LOL海克斯大乱斗助手_便携版_v1.6.zip",
+    [string]$Archive = "$PSScriptRoot\..\dist\LOL海克斯大乱斗助手_便携版_v1.6.1.zip",
     [string]$BundleDirectory,
     [int]$ExpectedIntegrity
 )
@@ -63,6 +63,10 @@ try {
     if (!(Test-Path -LiteralPath (Join-Path $Bundle '便携版启动说明.txt') -PathType Leaf)) {
         throw 'Placement instructions are missing'
     }
+    if (!(Test-Path -LiteralPath (Join-Path $Bundle 'PortableUpdate.exe') -PathType Leaf) -or
+        !(Select-String -LiteralPath (Join-Path $Bundle '便携版启动说明.txt') -SimpleMatch 'Version v1.6.1 |')) {
+        throw 'Wrong release or missing program updater'
+    }
     foreach ($Updater in '更新海斗与云顶数据.bat', '更新海斗数据.bat', '更新数据.bat') {
         $ScriptPath = Join-Path $Bundle $Updater
         if (!(Test-Path -LiteralPath $ScriptPath -PathType Leaf) -or
@@ -122,6 +126,33 @@ try {
     }
     if (![HudSmokeWindow]::PostMessage($Window, 16, 0, 0) -or !$Process.WaitForExit(20000) -or $Process.ExitCode -ne 0) {
         throw 'Helper did not exit cleanly'
+    }
+    if (!$BundleDirectory) {
+        # Exercise a same-version upgrade on the isolated copy. Never run the
+        # installer against the supplied live directory or another user's EXE.
+        $Stage = Join-Path $Bundle '.upgrade-test0161'
+        Expand-Archive -LiteralPath $Archive -DestinationPath $Stage
+        Copy-Item -LiteralPath (Join-Path $Bundle 'PortableUpdate.exe') -Destination $Stage
+        $Start.FileName = Join-Path $Stage 'PortableUpdate.exe'
+        $Start.Arguments = [string]$Process.Id
+        $Start.WorkingDirectory = $Stage
+        $UpdaterProcess = [Diagnostics.Process]::Start($Start)
+        if (!$UpdaterProcess.WaitForExit(45000) -or $UpdaterProcess.ExitCode -ne 0) {
+            if (!$UpdaterProcess.HasExited) { $UpdaterProcess.Kill() }
+            throw 'Program updater did not confirm a healthy restart'
+        }
+        $Process = Get-Process -Name $Name | Where-Object { $_.Path -eq (Join-Path $Bundle "$Name.exe") }
+        if (!$Process -or @($Process).Count -ne 1) { throw 'Restarted EXE missing' }
+        $Window = [HudSmokeWindow]::Find($Process.Id, '海克斯大乱斗助手')
+        $Timer.Restart()
+        while ((Test-Path -LiteralPath $Stage) -and $Timer.Elapsed.TotalSeconds -lt 8) {
+            Start-Sleep -Milliseconds 200
+        }
+        if (!$Window -or (Test-Path -LiteralPath $Stage) -or
+            ![HudSmokeWindow]::PostMessage($Window, 16, 0, 0) -or !$Process.WaitForExit(20000)) {
+            throw 'Restart or cleanup failed'
+        }
+        'OK: portable program replacement, confirmed restart, staging cleanup and exit'
     }
     "OK: Mayhem $($Manifest.patch) seq=$($Manifest.seq), $($Objects.Count) objects; TFT $($TFT.meta.season)/$($TFT.meta.patch), $($TFT.guides.Count) guides, $($TFT.augments.PSObject.Properties.Name.Count) augments; 2 verified caches; 3 updater names; system-only PATH; visible main window; bundled $($Python.ModuleName -join ', '); integrity $('0x{0:X}' -f $Integrity); exit=0"
 } finally {

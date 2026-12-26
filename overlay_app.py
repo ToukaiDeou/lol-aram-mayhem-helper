@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import queue
+import shutil
+import sys
 import threading
 import time
 import tkinter as tk
@@ -29,6 +31,7 @@ from recommender import STYLE_ITEMS, rank_cards, recommend, short_reason
 from runtime import Runtime
 from hud_ui import desktop
 from playstyles import AUTO_STYLE, playstyles
+import portable_update
 from post_game_ui import ScoreWindow, demo_report
 from shop import FOCUS_GRACE, MODES
 from shop_ui import ShopWindow
@@ -185,6 +188,8 @@ class App:
         self.auto_update = tk.BooleanVar(value=auto)
         self.last_check = tk.StringVar(value=checked)
         self.sync_status = tk.StringVar(value="等待启动检查" if auto else "自动更新已关闭")
+        self.app_status = tk.StringVar(value=f"助手 {portable_update.VERSION}")
+        self.app_release = self.app_stage = None
         self.local_version = tk.StringVar(value="检测中" if monitor else "未检测")
         self.mayhem_version = tk.StringVar()
         self.guide_version = tk.StringVar()
@@ -233,6 +238,8 @@ class App:
             self.select_profile_tab()
         if monitor:
             self.runtime.start()
+            if auto and getattr(sys, "frozen", False):
+                self.check_program()
         self.timer = root.after(40, self.tick)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -463,7 +470,10 @@ class App:
         sync_line.pack(fill="x")
         ttk.Label(sync_line, textvariable=self.last_check, style="CardMuted.TLabel").pack(side="right")
         ttk.Label(sync_line, text="上次检查  ", style="CardMuted.TLabel").pack(side="right")
-        ttk.Label(sync_line, textvariable=self.sync_status, style="Card.TLabel", wraplength=500
+        self.program_button = ttk.Button(sync_line, text="检查助手更新", command=self.check_program)
+        self.program_button.pack(side="right", padx=8)
+        ttk.Label(sync_line, textvariable=self.app_status, style="Cyan.TLabel", wraplength=245).pack(side="right")
+        ttk.Label(sync_line, textvariable=self.sync_status, style="Card.TLabel", wraplength=270
                   ).pack(side="left", fill="x", expand=True)
 
         demo_outer, demo_card = make_card(self.settings, pad=(12, 4))
@@ -858,6 +868,58 @@ class App:
         if not self.last_check.get():
             self.last_check.set("尚未检查")
 
+    def check_program(self):
+        if self.program_button.instate(["disabled"]):
+            return
+        if self.app_stage:
+            busy = ("ChampSelect", "GameStart", "InProgress", "Reconnect")
+            if self.actual.phase in busy or self.runtime.client_state.phase in busy or self.updates.busy:
+                self.app_status.set("请在对局和数据更新结束后重启")
+                return
+            if not messagebox.askyesno("助手更新", f"安装 {self.app_release.version} 并重启助手？设置将保留。",
+                                       parent=self.root):
+                return
+            if self.runtime.client_state.phase in busy or self.updates.busy:
+                self.app_status.set("请在对局和数据更新结束后重启")
+                return
+            try:
+                portable_update.install(self.app_stage)
+            except (OSError, ValueError) as exc:
+                self.app_status.set(portable_update.failure(exc))
+                return
+            self.app_stage = None
+            self.close()
+            return
+        if self.app_release:
+            if not getattr(sys, "frozen", False) or self.low_integrity:
+                webbrowser.open(f"https://github.com/{portable_update.REPO}/releases/latest")
+                return
+            work, args = portable_update.prepare, (self.app_release, self.runtime.events, self.runtime.done)
+            self.app_status.set("正在下载助手")
+        else:
+            work, args = portable_update.check, (self.runtime.events,)
+            self.app_status.set("正在检查助手版本")
+        self.program_button.state(["disabled"])
+        threading.Thread(target=work, args=args, daemon=not self.app_release).start()
+
+    def program_event(self, kind, value):
+        if kind == "app_progress":
+            self.app_status.set(value)
+            return
+        self.program_button.state(["!disabled"])
+        if kind == "app_ready":
+            self.app_stage = value
+            self.program_button.configure(text="安装并重启")
+            self.app_status.set(f"{self.app_release.version} 校验通过")
+        elif kind == "app_release" and value:
+            self.app_release = value
+            self.program_button.configure(text=f"下载 {value.version}")
+            self.app_status.set(f"助手更新 · {value.size/1048576:.1f} MB")
+        else:
+            self.app_release = None
+            self.program_button.configure(text="检查助手更新")
+            self.app_status.set(value or f"助手 {portable_update.VERSION} 已是最新")
+
     def check_updates(self, manual=False):
         if self.updates.start(enabled=self.auto_update.get(), manual=manual):
             self.sync_status.set("正在后台检查数据与攻略")
@@ -1189,6 +1251,8 @@ class App:
                     self.notice.set(hint)
                     if not self.updates.busy:
                         self.sync_status.set(hint)
+            elif msg[0].startswith("app_"):
+                self.program_event(*msg)
             elif msg[0] == "sync_progress":
                 self.sync_status.set(msg[1])
             elif msg[0] == "sync_done":
@@ -1341,6 +1405,8 @@ class App:
 
     def close(self):
         self.root.after_cancel(self.timer)
+        if self.app_stage:
+            shutil.rmtree(self.app_stage, ignore_errors=True)
         if self.listener:
             self.listener.close()
         self.score_window.hide()
@@ -1353,7 +1419,6 @@ class App:
 
 
 if __name__ == "__main__":
-    import sys
     if "--update-data" in sys.argv:
         messages = []
         result = refresh_sources(manual=True)
@@ -1376,4 +1441,5 @@ if __name__ == "__main__":
     enable_dpi()
     root = tk.Tk()
     app = App(root)
+    root.after_idle(portable_update.acknowledge)
     root.mainloop()

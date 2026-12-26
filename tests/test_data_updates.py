@@ -344,6 +344,29 @@ class HotReloadTests(unittest.TestCase):
         self.assertTrue(tft_seen.wait(2))
         self.assertEqual(runtime.threads, [worker])
 
+    def test_program_update_separate_from_data_and_blocked_during_match(self):
+        app = self.app
+        from portable_update import Release
+        app.program_event("app_release", Release("v1.10", 200, "a"*64))
+        stage = self.temp/"upgrade"
+        stage.mkdir()
+        app.program_event("app_ready", stage)
+        app.accept_state(State("InProgress", 2400, hero="51", game_id="a"))
+        with patch("portable_update.install") as install, patch("overlay_app.messagebox.askyesno") as ask:
+            app.program_button.invoke()
+            install.assert_not_called()
+            ask.assert_not_called()
+            app.accept_state(State("Lobby"))
+            ask.return_value = False
+            app.program_button.invoke()
+            ask.assert_called_once()
+            install.assert_not_called()
+            ask.return_value = True
+            with patch.object(app, "close") as close:
+                app.program_button.invoke()
+                install.assert_called_once_with(stage)
+                close.assert_called_once()
+
     def test_settings_roundtrip_and_manual_button_double_click(self):
         app = self.app
         self.assertTrue(app.auto_update.get())
