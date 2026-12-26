@@ -1,0 +1,47 @@
+{
+  "source": "https://github.com/czgreat/aramhex-data",
+  "license": "CC BY-NC 4.0",
+  "tag": "data-v25",
+  "commit": "5f616e02a87b277c964352f11d8ac1f6b63121be",
+  "manifest_url": "https://raw.githubusercontent.com/czgreat/aramhex-data/5f616e02a87b277c964352f11d8ac1f6b63121be/latest.json",
+  "manifest_sha256": "a225a09137aa7d3be49ea182e310568f2b2b001e42269082efebe7e462ce113b",
+  "patch": "16.23",
+  "seq": 25,
+  "snapshot_at": "2026-12-08T08:00:00+08:00",
+  "matches": {
+    "collected": 71320012,
+    "excluded": 3153354,
+    "valid": 68166658,
+    "validity_rule": "对局时长240至14400秒、截止前正常结束（GameComplete）、非私人对局；10名不同真人、无电脑、两队各5人且队内胜负一致，共5胜5负；数据不全的对局不计"
+  },
+  "metric_example": {
+    "hero_id": "1",
+    "augment_id": "1048",
+    "counts": {
+      "all": {
+        "hero_games": 1592405,
+        "hero_wins": 793360,
+        "augment_games": 152805,
+        "augment_wins": 74500
+      },
+      "casual": {
+        "hero_games": 723852,
+        "hero_wins": 359677,
+        "augment_games": 71364,
+        "augment_wins": 35065
+      },
+      "mid": {
+        "hero_games": 581189,
+        "hero_wins": 293394,
+        "augment_games": 56309,
+        "augment_wins": 27479
+      },
+      "high": {
+        "hero_games": 132879,
+        "hero_wins": 67844,
+        "augment_games": 10350,
+        "augment_wins": 5072
+      }
+    }
+  }
+}

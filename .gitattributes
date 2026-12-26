@@ -1,0 +1,19 @@
+* text=auto
+# 源文件采用 UTF-8，cmd 脚本在检出时使用 CRLF
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.ps1 text eol=lf
+*.cs text eol=lf
+*.bat text eol=crlf
+.gitattributes text eol=lf
+.gitignore text eol=lf
+
+# 快照校验依赖原始字节（包括换行）
+cache/**/*.json -text !eol -diff
+tft_cache/**/*.json -text !eol -diff
+*.ico binary
+*.png binary
+*.exe binary
+*.lnk binary
+*.zip binary

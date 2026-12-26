@@ -1,0 +1,11 @@
+{
+  "source": "本机 TFT/Saved/Logs/TFT.log · 2026-12-09 · 只转写匿名最少字段",
+  "observed_event": "/lol-gameflow/v1/session/event",
+  "observed_gsm_phase": "IN_PROGRESS",
+  "lcu_replay": {
+    "phase": "InProgress",
+    "gameData": {
+      "queue": {"id": 1160, "type": "RANKED_TFT_DOUBLE_UP"}
+    }
+  }
+}

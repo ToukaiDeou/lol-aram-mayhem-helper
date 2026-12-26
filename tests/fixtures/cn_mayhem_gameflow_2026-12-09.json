@@ -1,0 +1,32 @@
+{
+  "source": "2026-12-09T21-31-49_20732_11192_LeagueClientUx.log",
+  "source_lines": {"select_gameflow": 383, "loading_gameflow": 3537},
+  "source_local_times": {"select_gameflow": "2026-12-09T21:32:25", "loading_gameflow": "2026-12-09T22:26:01"},
+  "select_gameflow": {
+    "gameData": {
+      "gameId": 0,
+      "queue": {"id": 2400, "gameMode": "KIWI", "mapId": 12},
+      "playerChampionSelections": [],
+      "teamOne": [],
+      "teamTwo": []
+    }
+  },
+  "loading_gameflow": {
+    "gameData": {
+      "gameId": 9002,
+      "queue": {"gameMode": "KIWI"},
+      "playerChampionSelections": [
+        {"puuid": "p-self", "championId": 81, "spell1Id": 4, "spell2Id": 32, "selectedSkinIndex": 0},
+        {"puuid": "synthetic-01", "championId": 1, "spell1Id": 4, "spell2Id": 32, "selectedSkinIndex": 0},
+        {"puuid": "synthetic-02", "championId": 2, "spell1Id": 4, "spell2Id": 32, "selectedSkinIndex": 0},
+        {"puuid": "synthetic-03", "championId": 3, "spell1Id": 4, "spell2Id": 32, "selectedSkinIndex": 0},
+        {"puuid": "synthetic-04", "championId": 4, "spell1Id": 4, "spell2Id": 32, "selectedSkinIndex": 0},
+        {"puuid": "synthetic-05", "championId": 5, "spell1Id": 4, "spell2Id": 32, "selectedSkinIndex": 0},
+        {"puuid": "synthetic-06", "championId": 6, "spell1Id": 4, "spell2Id": 32, "selectedSkinIndex": 0},
+        {"puuid": "synthetic-07", "championId": 7, "spell1Id": 4, "spell2Id": 32, "selectedSkinIndex": 0},
+        {"puuid": "synthetic-08", "championId": 8, "spell1Id": 4, "spell2Id": 32, "selectedSkinIndex": 0},
+        {"puuid": "synthetic-09", "championId": 9, "spell1Id": 4, "spell2Id": 32, "selectedSkinIndex": 0}
+      ]
+    }
+  }
+}
