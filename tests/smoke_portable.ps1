@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Archive = "$PSScriptRoot\..\dist\LOL海克斯大乱斗助手_便携版_v1.6.2.zip",
+    [string]$Archive = "$PSScriptRoot\..\dist\LOL海克斯大乱斗助手_便携版_v1.7.zip",
     [string]$BundleDirectory,
     [int]$ExpectedIntegrity,
     [string]$FromArchive
@@ -65,7 +65,7 @@ try {
     if (!(Test-Path -LiteralPath (Join-Path $Bundle '便携版启动说明.txt') -PathType Leaf)) {
         throw 'Placement instructions are missing'
     }
-    $Expected = if ($FromArchive -and !$BundleDirectory) { 'v1.6.1' } else { 'v1.6.2' }
+    $Expected = if ($FromArchive -and !$BundleDirectory) { 'v1.6.2' } else { 'v1.7' }
     $Instructions = Join-Path $Bundle '便携版启动说明.txt'
     if (!(Test-Path -LiteralPath (Join-Path $Bundle 'PortableUpdate.exe') -PathType Leaf) -or
         !(Get-Content -LiteralPath $Instructions -TotalCount 1).StartsWith("Version $Expected |")) {
@@ -134,7 +134,7 @@ try {
     if (!$BundleDirectory) {
         # Exercise the installed updater on the isolated copy. Never run the
         # installer against the supplied live directory or another user's EXE.
-        $Stage = Join-Path $Bundle '.upgrade-test0162'
+        $Stage = Join-Path $Bundle '.upgrade-test0170'
         Expand-Archive -LiteralPath $Archive -DestinationPath $Stage
         Copy-Item -LiteralPath (Join-Path $Bundle 'PortableUpdate.exe') -Destination $Stage
         $Start.FileName = Join-Path $Stage 'PortableUpdate.exe'
@@ -156,10 +156,10 @@ try {
             ![HudSmokeWindow]::PostMessage($Window, 16, 0, 0) -or !$Process.WaitForExit(20000)) {
             throw 'Restart or cleanup failed'
         }
-        if (!(Get-Content -LiteralPath $Instructions -TotalCount 1).StartsWith('Version v1.6.2 |')) {
+        if (!(Get-Content -LiteralPath $Instructions -TotalCount 1).StartsWith('Version v1.7 |')) {
             throw 'Updated release did not match the target'
         }
-        "OK: $Expected -> v1.6.2 portable program replacement, confirmed restart, staging cleanup and exit"
+        "OK: $Expected -> v1.7 portable program replacement, confirmed restart, staging cleanup and exit"
     }
     "OK: Mayhem $($Manifest.patch) seq=$($Manifest.seq), $($Objects.Count) objects; TFT $($TFT.meta.season)/$($TFT.meta.patch), $($TFT.guides.Count) guides, $($TFT.augments.PSObject.Properties.Name.Count) augments; 2 verified caches; 3 updater names; system-only PATH; visible main window; bundled $($Python.ModuleName -join ', '); integrity $('0x{0:X}' -f $Integrity); exit=0"
 } finally {
