@@ -90,7 +90,7 @@ def _score(box, valid, dark, flat, lines, art, tracking):
     rail = float(row_scores[h//20:h//3].max())
     split = float(col_scores[int(w*.43):int(w*.86)].max())
     # Scoreboard rows span the whole table. Shop rows stop at the build tree.
-    bands = row_scores[h//4:9*h//10] > .70
+    bands = rows[h//4:9*h//10].sum(axis=1) > .70*w
     table = np.count_nonzero(np.diff(bands.astype(np.int8)) == 1) >= 4
     shapes, _ = cv2.findContours(art[roi], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     icons = sum(1 for contour in shapes for _, _, a, b in [cv2.boundingRect(contour)]
@@ -126,7 +126,8 @@ def shop_evidence(image, previous=None, exclude=None):
     dark = (gray < 69) & (high < 99) & valid
     gradient = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
     flat = dark & (gradient < 13)
-    lines = ((gradient >= 13) & valid).astype(np.uint8)
+    # Search trim can be only ten luma levels above the night-filtered panel.
+    lines = ((gradient >= 10) & valid).astype(np.uint8)
     art = ((high > 96) & (high-low > 38) & valid).astype(np.uint8)
     art = cv2.morphologyEx(art, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     frames = set(_frames(lines))
@@ -149,7 +150,13 @@ def shop_evidence(image, previous=None, exclude=None):
         return s.detected, s.keep, width*(1.8 if s.box in frames else 1), s.horizontal+s.vertical
 
     best = max(scores, key=rank, default=Evidence())
-    if previous and previous not in candidates and not (best.detected or best.keep):
+    # A moving HUD cuts holes in the component mask. Don't let those holes
+    # drag our tracking box into a tooltip while the old panel still fits.
+    covered = False
+    if previous and exclude:
+        x, y, w, h = previous
+        covered = not valid[y:y+h, x:x+w].all()
+    if previous and (not (best.detected or best.keep) or (covered and (best.box not in frames or not best.keep))):
         old = _score(previous, valid, dark, flat, lines, art, True)
         if old.detected or old.keep or not best.box:
             return old

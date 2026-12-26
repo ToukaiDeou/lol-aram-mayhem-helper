@@ -61,6 +61,10 @@ class VisualEvidence(unittest.TestCase):
                         result = shop_evidence(im)
                         self.assertTrue(result.detected, result)
 
+        dim = panel("cards", color="#2e241c")
+        ImageDraw.Draw(dim).rectangle((77, 51, 281, 62), outline="#393027")
+        self.assertTrue(shop_visible(dim))
+
     def test_drag_across_screen_and_resize_while_tracking(self):
         d = Debounce()
         for i in range(18):
@@ -106,6 +110,10 @@ class VisualEvidence(unittest.TestCase):
         self.assertTrue(result.detected, result)
         self.assertLess(abs(result.box[0]-74)+abs(result.box[1]-49), 10)
         self.assertLess(abs(result.box[2]-372), 15)
+        for x in (38, 141, 285, 375, 542):
+            result = shop_evidence(im, result.box, exclude=(x, 25, x+96, 243))
+            self.assertTrue(result.detected or result.keep, result)
+            self.assertLess(abs(result.box[0]-74)+abs(result.box[1]-49), 10)
 
     def test_battle_death_and_ice_map(self):
         for im in (battlefield(), battlefield().convert("L").convert("RGB"),
