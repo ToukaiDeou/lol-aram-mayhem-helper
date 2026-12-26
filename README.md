@@ -4,6 +4,8 @@
 
 ## 一键启动
 
+[下载最新版 Windows 便携包](https://github.com/ToukaiDeou/lol-aram-mayhem-helper/releases/latest)。在页面底部的 Assets 中选择标有「便携版」或 `Portable` 的 ZIP。Source code 压缩包只含仓库文件。
+
 1. 将游戏视频设置中的窗口模式设为 **无边框**。进局后让游戏保持前台，确保卡片标题无遮挡。独占全屏无法可靠显示桌面悬浮窗。
 2. 使用便携版时，把 ZIP **完整解压到桌面或普通权限目录**，再双击文件夹中的 **LOL海克斯大乱斗助手.exe**。便携版需要同目录的 `_internal`、数据与资源。请复制整个文件夹，并从新目录创建快捷方式。源码目录另有使用本机 Python 的启动器和批处理。
    - 如果顶部出现橙色的 **Windows 低完整性** 提示，可以点击 **查看修复方法**。`E:\学习` 在这台电脑上带有可继承的低完整性标签，桌面快捷方式指向该处的 EXE 时也会受限。退出助手，从桌面重新完整解压并启动即可恢复普通权限。
@@ -76,7 +78,10 @@ git tag -a v1.7 -m "Release v1.7"
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./build_portable.ps1
 ./tests/smoke_portable.ps1 -Archive './dist/LOL海克斯大乱斗助手_便携版_v1.7.zip'
 Get-FileHash -Algorithm SHA256 './dist/LOL海克斯大乱斗助手_便携版_v1.7.zip'
+git push --atomic origin main refs/tags/v1.7
 ```
+
+4. 在 [GitHub Releases](https://github.com/ToukaiDeou/lol-aram-mayhem-helper/releases) 选择已推送的标签创建草稿，填写本版更新记录和 ZIP 的 SHA-256，上传便携包。GitHub 会改写中文文件名，建议用 `LOL-ARAM-Mayhem-Helper_Portable_v1.7.zip` 作为下载名，原中文名作为显示名。核对两个名称、字节数和 SHA-256 后发布，确认最新版下载链接指向本次发布。
 
 脚本默认读取当前提交唯一的版本标签，用项目内的缓存打包，在控制台和包内「便携版启动说明.txt」记录版本、Git 短哈希与标签。新 ZIP 校验通过、目录和 ZIP 均替换成功后，正式构建才会把同名系列的低版本 ZIP 移入回收站。需要保留旧包时加 `-KeepOldZips`。无标签或有未提交改动时可显式指定 `-Version vX.Y` 试打包，此时不清理其他版本，仍会替换同名输出。
 
