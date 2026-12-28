@@ -8,13 +8,11 @@ import unittest
 from unittest.mock import patch
 
 from augment_scanner import GameLayout, enable_dpi
-from bench_sniper import Seat
-from card_overlay import PASSIVE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, style, user32
-from lcu_client import Player, State
+from card_overlay import KEY, PASSIVE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, style, user32
+from lcu_client import Player, State, select_state
 from mmr_estimator import Estimate
 from overlay_app import App
-from team_hud import dock, foreground_team, preferences
-from ui_theme import AK_YELLOW
+from team_hud import dock, draft_boxes, foreground_team, preferences
 
 
 class WindowTests(unittest.TestCase):
@@ -72,9 +70,28 @@ class WindowTests(unittest.TestCase):
         self.assertLess(dock(client, area, size, outside=False)[0], -480)
 
 
-def texts(hud):
+    def test_client_relative_safe_bands(self):
+        for w in (1024, 1280, 1600, 1920, 2560):
+            h = w*9//16
+            summary, seats = draft_boxes(w, h)
+            self.assertEqual(len(seats), 5)
+            self.assertGreater(summary[1], round(77*h/900))
+            self.assertLess(summary[3], round(118*h/900))
+            for i, (x, y, right, bottom) in enumerate(seats):
+                with self.subTest(w=w, seat=i):
+                    self.assertEqual(x, summary[0])
+                    self.assertEqual(x, round(158*w/1600))
+                    self.assertGreater(x, round(148*w/1600))
+                    self.assertLessEqual(right, round(354*w/1600))
+                    self.assertGreater(y, round((188+100*i)*h/900))
+                    self.assertLess(bottom, round((218+100*i)*h/900))
+                    self.assertGreaterEqual(bottom-y, 14)
+                    self.assertLess(bottom, h)
+
+
+def texts(hud, tag="all"):
     c = hud.canvas
-    return [c.itemcget(i, "text") for i in c.find_all() if c.type(i) == "text"]
+    return [c.itemcget(i, "text") for i in c.find_withtag(tag) if c.type(i) == "text"]
 
 
 class TeamGuiTests(unittest.TestCase):
@@ -104,47 +121,93 @@ class TeamGuiTests(unittest.TestCase):
     def test_passive_surfaces_follow_focus_without_main(self):
         a, h = self.app, self.hud
         a.toggle_main()
+        before = user32.GetForegroundWindow()
         a.accept_state(self.draft)
         self.root.update()
-        self.assertTrue(a.hidden and h.win.winfo_ismapped() and h.body.win.winfo_ismapped())
-        self.assertGreaterEqual(h.position[0], 2080)
-        self.assertLessEqual(h.position[0]+h.width, 2560)
-        flags = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
-        self.assertEqual(style(h.win) & flags, flags)
-        self.assertEqual(style(h.body.win) & PASSIVE, PASSIVE)
+        d = h.draft
+        self.assertTrue(a.hidden and d.win.winfo_ismapped())
+        self.assertFalse(h.game.win.winfo_ismapped() or h.game.body.win.winfo_ismapped())
+        self.assertTrue(d.win.overrideredirect())
+        self.assertEqual(str(d.win.attributes("-transparentcolor")), KEY)
+        self.assertEqual(user32.GetForegroundWindow(), before)
+        self.assertEqual(style(d.win) & PASSIVE, PASSIVE)
         self.front.return_value = None
         h.sync()
-        self.assertFalse(h.visible or h.body.visible)
+        self.assertFalse(h.visible)
         self.front.return_value = (123, replace(self.client, left=960))
         h.sync()
-        self.assertTrue(h.visible and h.body.visible)
-        self.assertLess(h.position[0]+h.width, 2560)
+        self.root.update()
+        self.assertEqual(d.win.winfo_rootx(), 960)
+        self.assertEqual(style(d.win) & (PASSIVE | WS_EX_TOPMOST), PASSIVE | WS_EX_TOPMOST)
 
-    def test_progressive_history_bench_and_hidden(self):
+    def test_follow_move_resize_and_negative_monitor(self):
+        self.app.accept_state(self.draft)
+        h, d = self.hud, self.hud.draft
+        for width in (1280, 1600, 1920):
+            client = GameLayout(-width, 87, width, width*9//16)
+            self.front.return_value = (123, client)
+            h.sync()
+            self.root.update()
+            self.assertEqual((d.win.winfo_rootx(), d.win.winfo_rooty()), (-width, 87))
+            self.assertEqual((d.win.winfo_width(), d.win.winfo_height()), (width, client.height))
+            self.assertEqual(d.canvas.coords(d.canvas.find_withtag("seat0")[0])[:2],
+                             list(draft_boxes(width, client.height)[1][0][:2]))
+            ids = d.canvas.find_all()
+            self.front.return_value = (123, replace(client, left=0))
+            h.sync()
+            self.assertEqual(d.canvas.find_all(), ids)
+
+    def test_longest_stats_fit_real_canvas(self):
         a, h = self.app, self.hud
         a.accept_state(self.draft)
-        self.assertEqual(texts(h.body).count("查询中…"), 2)
-        self.assertIn("战绩隐藏", texts(h.body))
-        self.assertIn("匿名队友", texts(h.body))
+        a.histories[("one", 0, "me")] = Estimate(2950, 40, 40, 40, "")
+        c = h.draft.canvas
+        for w in (1024, 1280, 1600, 1920):
+            height = w*9//16
+            self.front.return_value = (123, GameLayout(0, 0, w, height))
+            h.sync()
+            summary, seats = draft_boxes(w, height)
+            for tag, box in [("summary", summary), *[(f"seat{i}", b) for i, b in enumerate(seats)]]:
+                for item in c.find_withtag(tag):
+                    if c.type(item) == "text":
+                        l, t, r, b = c.bbox(item)
+                        self.assertTrue(box[0] <= l < r <= box[2] and box[1] <= t < b <= box[3],
+                                        (w, tag, box, c.bbox(item)))
+            self.assertIn("40连胜", "".join(texts(h.draft, "seat0")))
+
+    def test_progressive_history_and_hidden(self):
+        a, h = self.app, self.hud
+        a.accept_state(self.draft)
+        self.assertEqual(texts(h.draft).count("查询中…"), 2)
+        self.assertIn("战绩隐藏", texts(h.draft, "seat2"))
+        self.assertNotIn("匿名队友", texts(h.draft))
+        fixed = h.draft.canvas.find_withtag("seat1")
         a.runtime.events.put(("history", ("one", 0, "me"), Estimate(2500, 25, 18, 3, "")))
         self.root.after_cancel(a.timer)
         a.tick()
-        self.assertIn("1/5", " ".join(texts(h)))
-        self.assertIn("72%", texts(h.body))
-        self.assertIn("25局 · 3连胜", texts(h.body))
-        self.assertIn("查询中…", texts(h.body))
+        self.assertIn("1/5", "".join(texts(h.draft, "summary")))
+        self.assertEqual("".join(texts(h.draft, "seat0")), "2500 高分 · 72% · 25局 3连胜")
+        self.assertEqual(fixed, h.draft.canvas.find_withtag("seat1"))
         a.histories[("one", 1, "ally")] = Estimate()
-        a.bench.config = replace(a.bench.config, wishlist=("51",))
-        a.bench.seat = Seat("one", "1", ("51", "22"))
         h.sync()
-        self.assertIn("零样本", texts(h.body))
-        c = h.body.canvas
-        self.assertTrue(any(c.itemcget(i, "fill") == AK_YELLOW and
-                            c.itemcget(i, "text") == "★"+a.hero_name("51")
-                            for i in c.find_all() if c.type(i) == "text"))
-        a.bench.seat = Seat("old", "1", ("51",))
-        h.sync()
-        self.assertNotIn("★", "".join(texts(h.body)))
+        self.assertEqual(texts(h.draft, "seat1"), ["零样本"])
+
+    def test_myteam_order_is_independent_of_cell_and_lookup_order(self):
+        cells = (8, 6, 9, 5, 7)
+        team = [dict(cellId=n, puuid=f"p{n}", championId=1) for n in cells]
+        draft = select_state({"gameData": {"gameId": 9, "queue": {"id": 2400}}},
+                             {"localPlayerCellId": 5, "myTeam": team})
+        self.app.accept_state(draft)
+        d = self.hud.draft
+        for i in (2, 4, 1, 0, 3):
+            ids = [d.canvas.find_withtag(f"seat{j}") for j in range(5)]
+            cell = cells[i]
+            self.app.histories[(draft.match_key, cell, f"p{cell}")] = Estimate(2100+cell, 12, 5, -2)
+            self.hud.sync()
+            self.assertEqual([j for j in range(5) if d.canvas.find_withtag(f"seat{j}") != ids[j]], [i])
+            self.assertIn(f"{2100+cell} 中分", texts(d, f"seat{i}"))
+        self.assertIn("2连败", "".join(texts(d, "seat3")))
+        self.assertEqual(d.canvas.itemcget(d.canvas.find_withtag("seat3")[0], "outline"), "#9C844B")
 
     def test_alt_t_across_game_and_reset(self):
         a, h = self.app, self.hud
@@ -157,10 +220,14 @@ class TeamGuiTests(unittest.TestCase):
         self.assertTrue(h.visible)
         a.histories[("one", 0, "me")] = Estimate(2010, 12, 5, -2, "")
         a.accept_state(State("GameStart", 2400, game_id="one"))
-        self.assertFalse(h.visible or h.body.visible)
+        self.assertFalse(h.visible or h.game.body.visible)
         h.toggle()
         self.assertFalse(self.front.call_args.args[0])
-        self.assertIn("2010", texts(h.body))
+        self.assertFalse(h.draft.visible)
+        self.assertIn("2010", texts(h.game.body))
+        flags = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+        self.assertEqual(style(h.game.win) & flags, flags)
+        self.assertEqual(style(h.game.body.win) & PASSIVE, PASSIVE)
         a.accept_state(State("InProgress", 2400, game_id="one"))
         self.assertTrue(h.visible)
         h.toggle()
@@ -172,7 +239,7 @@ class TeamGuiTests(unittest.TestCase):
         self.assertFalse(h.visible)
         a.accept_state(replace(self.draft, game_id="two"))
         self.assertTrue(h.visible)
-        self.assertNotIn("2010", texts(h.body))
+        self.assertNotIn("2010", "".join(texts(h.draft)))
 
     def test_queue_opt_in_and_auto_setting(self):
         a, h = self.app, self.hud
@@ -196,13 +263,16 @@ class TeamGuiTests(unittest.TestCase):
     def test_drag_and_low_integrity_preferences(self):
         a, h = self.app, self.hud
         a.accept_state(self.draft)
+        a.accept_state(State("GameStart", 2400, game_id="one"))
+        h.toggle()
+        h = h.game
         h.start(SimpleNamespace(x_root=2150, y_root=330))
         h.move(SimpleNamespace(x_root=2040, y_root=382))
         h.release(None)
         self.assertEqual(a.settings_path, self.folder/"Low/ARAMMayhemHelper/settings.json")
-        self.assertEqual(preferences(a.settings_path), (True, {"draft": (-110, 52)}))
+        self.assertEqual(preferences(a.settings_path), (True, {"game": (-110, 52)}))
         self.front.return_value = (123, replace(self.client, top=180))
-        h.sync()
+        a.team_hud.sync()
         self.assertEqual(h.position, (h.base[0]-110, h.base[1]+52))
         self.assertFalse((self.folder/"settings.json").exists())
 
@@ -213,17 +283,29 @@ class TeamGuiTests(unittest.TestCase):
         a.demo_team()
         self.root.update()
         self.assertEqual(before, user32.GetForegroundWindow())
-        self.assertTrue(h.visible and h.body.visible)
-        self.assertIn("2138", " ".join(texts(h)))
-        self.assertIn("4/5", " ".join(texts(h)))
-        self.assertIn("我 · 小橘", texts(h.body))
+        self.assertTrue(h.draft.visible)
+        self.assertFalse(h.game.visible)
+        self.assertIn("2138", "".join(texts(h.draft, "summary")))
+        self.assertIn("4/5", "".join(texts(h.draft, "summary")))
+        self.assertIn("小橘", texts(h.draft))
+        self.assertIn("2480 高分", texts(h.draft, "seat0"))
+        self.assertIn("战绩隐藏", texts(h.draft, "seat4"))
+        h.toggle()
+        self.assertFalse(h.visible)
+        h.toggle()
+        self.assertTrue(h.visible)
+        a.go_live()
+        self.assertFalse(h.visible or h.game.body.visible)
+
+    def test_game_controls(self):
+        self.app.accept_state(self.draft)
+        self.app.accept_state(State("InProgress", 2400, game_id="one"))
+        self.hud.toggle()
+        h = self.hud.game
+        self.root.update()
         for tag, visible, expanded in (("fold", True, False), ("fold", True, True), ("close", False, False)):
             x, y, r, b = h.canvas.bbox(tag)
             for event in ("<Motion>", "<Button-1>", "<ButtonRelease-1>"):
                 h.canvas.event_generate(event, x=(x+r)//2, y=(y+b)//2)
             self.root.update()
             self.assertEqual((h.visible, h.body.visible), (visible, expanded))
-        h.toggle()
-        self.assertTrue(h.visible)
-        a.go_live()
-        self.assertFalse(h.visible or h.body.visible)

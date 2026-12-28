@@ -538,7 +538,7 @@ class App:
         prefs.pack(fill="x", pady=(4, 0))
         for label, var in (("对局结束自动弹出赛后总结", self.auto_report), ("30 秒后自动收起", self.timed_report)):
             ttk.Checkbutton(prefs, text=label, variable=var, command=self.save_settings).pack(side="left", padx=(0, 20))
-        ttk.Checkbutton(prefs, text="选人时自动在客户端内悬浮显示队友隐藏分",
+        ttk.Checkbutton(prefs, text="选人时在玩家 ID 下显示战绩",
                         variable=self.auto_team, command=self.team_changed).pack(side="left")
 
         bottom = ttk.Frame(self.settings)
@@ -1361,9 +1361,11 @@ class App:
                         self.overlay.drawn.clear()
                     else:
                         self.overlay.clear()
-        if time.monotonic() >= self.next_shop_check:
+        check_shop = time.monotonic() >= self.next_shop_check
+        if check_shop:
             self.next_shop_check = time.monotonic() + .16
             self.sync_shop()
+        if check_shop or self.state.phase == "ChampSelect":
             self.team_hud.sync()
         if self.automatic_checks:
             self.check_updates()

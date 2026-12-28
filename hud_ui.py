@@ -71,7 +71,7 @@ class Hud:
 
     def place(self, x, y):
         if not self.visible:
-            self.win.geometry(f"{self.width}x{self.height}+0+0")
+            self.win.geometry(f"{self.width}x{self.height}+{x}+{y}")
             self.win.deiconify()
             self.win.update_idletasks()
             self.passive()
