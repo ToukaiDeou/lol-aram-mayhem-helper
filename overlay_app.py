@@ -21,7 +21,7 @@ from card_overlay import CardOverlay, handle, set_passive, user32
 from data_engine import DataStore, atomic_write, resource_path
 from data_updates import UpdateSchedule, refresh_sources
 from demo_scene import DEMO_IDS, scene
-from game_profiles import (AUTO, MAYHEM, PROFILE_NAMES, TFT_DOUBLE, TFT_PROFILES, TFT_STANDARD,
+from game_profiles import (ACTIVE_PHASES, AUTO, MAYHEM, PROFILE_NAMES, TFT_DOUBLE, TFT_PROFILES, TFT_STANDARD,
                            USER_PROFILES, recognition_profile)
 from lcu_client import Player, State
 from mmr_estimator import BADGES, Estimate, team_summary
@@ -33,6 +33,7 @@ import portable_update
 from post_game_ui import ScoreWindow, demo_report
 from shop import FOCUS_GRACE, MODES
 from shop_ui import ShopWindow
+from team_hud import TeamHud, preferences as team_preferences
 from tft_data import TFTStore
 from tft_guide import TFTGuide
 from tft_scanner import TFTCalibration, TFTLayout, demo_frame
@@ -127,7 +128,7 @@ class HotkeyListener:
         try:
             user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
             for vk in keys:
-                if user32.RegisterHotKey(None, vk, 0x4001 if vk in (0x53, 0x44) else 0x4000, vk):
+                if user32.RegisterHotKey(None, vk, 0x4001 if vk in (0x53, 0x44, 0x54) else 0x4000, vk):
                     self.registered.add(vk)
             self.ready.set()
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -214,6 +215,9 @@ class App:
         self.style_var = tk.StringVar(value=AUTO_STYLE)
         self.style_scope = self.shop_override = self.last_report = None
         self.next_shop_check = self.shop_focus_until = 0
+        auto_team, self.team_offsets = team_preferences(self.settings_path, SETTINGS)
+        self.auto_team = tk.BooleanVar(value=auto_team)
+        self.team_hud = TeamHud(self)
         self.shop = ShopWindow(self)
         self.score_window = ScoreWindow(self.root)
         self.hud_hotkeys = {}
@@ -223,7 +227,7 @@ class App:
             actions = {0x75: self.force, 0x76: self.toggle_main,
                        0x77: self.toggle_compact, 0x79: self.toggle_lock}
             guide_actions = {0x78: self.toggle_guide, 0x7A: self.toggle_guide_lock}
-            hud_actions = {0x53: self.toggle_shop, 0x44: self.cycle_style}
+            hud_actions = {0x53: self.toggle_shop, 0x44: self.cycle_style, 0x54: self.team_hud.toggle}
             self.listener = HotkeyListener(self.runtime.events, actions.keys() | guide_actions.keys() | hud_actions.keys())
             self.hud_hotkeys = {vk: fn for vk, fn in hud_actions.items() if vk in self.listener.registered}
             self.hotkeys = {vk: action for vk, action in actions.items() if vk in self.listener.registered}
@@ -534,7 +538,8 @@ class App:
         prefs.pack(fill="x", pady=(4, 0))
         for label, var in (("对局结束自动弹出赛后总结", self.auto_report), ("30 秒后自动收起", self.timed_report)):
             ttk.Checkbutton(prefs, text=label, variable=var, command=self.save_settings).pack(side="left", padx=(0, 20))
-        ttk.Label(prefs, text="拖动侧栏标题可调整位置", style="CardMuted.TLabel").pack(side="right")
+        ttk.Checkbutton(prefs, text="选人时自动在客户端内悬浮显示队友隐藏分",
+                        variable=self.auto_team, command=self.team_changed).pack(side="left")
 
         bottom = ttk.Frame(self.settings)
         bottom.pack(fill="both", expand=True)
@@ -584,10 +589,10 @@ class App:
 
         alt = ttk.Frame(keys_card, style="Card.TFrame")
         alt.pack(fill="x", pady=(5, 0))
-        for hotkey, desc in (("Alt+S", "出装侧栏显隐"), ("Alt+D", "轮换流派")):
+        for hotkey, desc in (("Alt+T", "队伍战绩"), ("Alt+S", "出装侧栏"), ("Alt+D", "轮换流派")):
             tk.Label(alt, text=hotkey, bg=BG_HEADER, fg=CYAN_BRIGHT, padx=6, pady=2,
                      font=(FONT_MONO, -14, "bold")).pack(side="left", padx=(0, 5))
-            ttk.Label(alt, text=desc, style="CardMuted.TLabel").pack(side="left", padx=(0, 18))
+            ttk.Label(alt, text=desc, style="CardMuted.TLabel").pack(side="left", padx=(0, 8))
 
     @staticmethod
     def tree(parent, cols, widths, height, scroll=False, center_cols=()):
@@ -664,6 +669,7 @@ class App:
                                        "自动识别" if s.hero else "输入英雄名")
         estimates = [self.estimate_for(p) for p in s.players]
         self.last_team = team_summary(estimates)
+        self.team_hud.sync()
         score, band, known = self.last_team
         if s.players and known:
             self.last_band = band
@@ -867,6 +873,12 @@ class App:
         self.save_settings()
         self.redraw()
 
+    def team_changed(self):
+        if self.team_hud.phase() == "draft":
+            self.team_hud.requested = self.auto_team.get()
+            self.team_hud.sync()
+        self.save_settings()
+
     def save_settings(self):
         try:
             tft = {"profile": self.selection, "calibration": asdict(self.tft_calibration), **self.guide.settings()}
@@ -876,6 +888,7 @@ class App:
                                                         "hud": {"mode": self.shop_mode.get(), "offset": self.shop_offset,
                                                                 "auto_report": self.auto_report.get(),
                                                                 "timed": self.timed_report.get()},
+                                                        "team_hud": {"auto": self.auto_team.get(), **self.team_offsets},
                                                         "bench": asdict(self.bench.config),
                                                         "tft": tft}, ensure_ascii=False).encode("utf-8"))
         except OSError:
@@ -1060,6 +1073,7 @@ class App:
 
     def reset_mode(self, mode):
         self.mode = mode
+        self.team_hud.reset()
         self.shop.hide()
         self.shop_override = self.style_scope = None
         self.runtime.shop_windows = (None, None)
@@ -1230,6 +1244,10 @@ class App:
             self.live_panel_opened = False
         if match or ended:
             self.last_match = match
+        # A phase-only gameflow packet need not repeat the draft roster.
+        if (not changed and match and match == s.match_key and not state.players
+                and state.phase in ACTIVE_PHASES and state.profile not in TFT_PROFILES):
+            state = replace(state, players=list(s.players))
         if self.manual_hero:
             state = replace(state, hero=self.manual_hero)
         if changed or (state.hero and state.hero != s.hero):
@@ -1244,10 +1262,12 @@ class App:
             self.book.select(self.tft_tab)
         if not is_tft and state.phase == "ChampSelect" and self.permitted() and (
                 s.phase != state.phase or s.queue != state.queue or (state.players and not s.players)):
-            if self.hidden:
-                self.toggle_main()
-            if self.compact:
-                self.toggle_compact()
+            # Preserve the legacy panel fallback while queue evidence is pending.
+            if not self.team_hud.phase():
+                if self.hidden:
+                    self.toggle_main()
+                if self.compact:
+                    self.toggle_compact()
             self.book.select(self.team)
         if not is_tft and state.phase == "InProgress" and self.permitted() and not self.live_panel_opened:
             self.live_panel_opened = True
@@ -1344,6 +1364,7 @@ class App:
         if time.monotonic() >= self.next_shop_check:
             self.next_shop_check = time.monotonic() + .16
             self.sync_shop()
+            self.team_hud.sync()
         if self.automatic_checks:
             self.check_updates()
         if self.mode == "live" and self.ids:
@@ -1446,6 +1467,7 @@ class App:
             shutil.rmtree(self.app_stage, ignore_errors=True)
         if self.listener:
             self.listener.close()
+        self.team_hud.reset()
         self.score_window.hide()
         self.shop.icons.close()
         self.hotkeys.clear()

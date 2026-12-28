@@ -131,6 +131,8 @@ class GuiSmoke(unittest.TestCase):
                 self.assertTrue(user32.PostThreadMessageW(app.listener.thread_id, 0x312, vk, vk<<16))
                 self.pump(condition)
             app.demo_team()
+            hotkey(0x54, lambda: not app.team_hud.visible)
+            hotkey(0x54, lambda: app.team_hud.visible)
             hotkey(0x75, lambda: "请结束" in app.notice.get())
             hotkey(0x76, lambda: app.hidden)
             hotkey(0x76, lambda: not app.hidden)
