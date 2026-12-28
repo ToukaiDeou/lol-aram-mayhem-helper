@@ -252,17 +252,46 @@ def sidebar_rect(hwnd):
     return None
 
 
-def capture_shop(layout, previous=None, exclude=None):
+def _shop_bands(source, box, exclude, *, bgra):
+    # Copy just the top and bottom of this exact frame, before releasing GDI.
+    height, width = source.shape[:2]
+    x, y, w, h = box
+    left, right = round(x*width/FRAME[0]), round((x+w)*width/FRAME[0])
+    top, bottom = round(y*height/FRAME[1]), round((y+h)*height/FRAME[1])
+    depth = max(1, round((bottom-top)*.18))
+    bands = []
+    for start in (top, bottom-depth):
+        strip = source[start:start+depth, left:right]
+        gray = cv2.cvtColor(strip, cv2.COLOR_BGRA2GRAY if bgra else cv2.COLOR_RGB2GRAY)
+        if exclude:
+            l, t, r, b = exclude
+            gray[max(0, t-start):max(0, b-start), max(0, l-left):max(0, r-left)] = 0
+        bands.append(gray)
+    return np.vstack(bands)
+
+
+def capture_shop_frame(layout, previous, exclude, needs_review):
     x, y, w, h = layout.left, layout.top, layout.width, layout.height
     if exclude:
         l, t, r, b = exclude
         exclude = l-x, t-y, r-x, b-y
+
+    def analyze(rgb, source, bgra=True):
+        sample = _analyze(rgb, previous, exclude, (w, h))
+        bands = _shop_bands(source, sample.box, exclude, bgra=bgra) if needs_review(sample) else None
+        return sample, bands
+
     try:
-        rgb = capture_rgb(x, y, w, h, FRAME)
+        return capture_rgb(x, y, w, h, FRAME, analyze=analyze)
     except OSError:
         image = ImageGrab.grab(bbox=(x, y, x+w, y+h), all_screens=True)
-        return shop_evidence(image, previous, exclude)
-    return _analyze(rgb, previous, exclude, (w, h))
+        source = np.asarray(image)
+        rgb = cv2.resize(source[:, :, :3], FRAME, interpolation=cv2.INTER_AREA)
+        return analyze(rgb, source, bgra=False)
+
+
+def capture_shop(layout, previous=None, exclude=None):
+    return capture_shop_frame(layout, previous, exclude, lambda sample: False)[0]
 
 
 def tab_down():

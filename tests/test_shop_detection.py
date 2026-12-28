@@ -8,14 +8,23 @@ from unittest.mock import Mock, patch
 import zipfile
 
 import numpy as np
-from PIL import Image, ImageDraw
+import cv2
+from PIL import Image, ImageDraw, ImageFont
 
-from augment_scanner import GameLayout, foreground_layout
+from augment_scanner import GameLayout, WinOCR, foreground_layout
 from demo_scene import scene
 from lcu_client import State
 from runtime import Runtime
 from shop import Debounce, Evidence, capture_shop, shop_evidence, shop_visible, tab_down
 from shop_capture import capture_rgb
+from shop_ocr import ShopDetector, shop_text
+
+
+def replay(rgb):
+    def capture(x, y, width, height, size, *, analyze):
+        small = cv2.resize(rgb, size, interpolation=cv2.INTER_AREA)
+        return analyze(small, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGRA))
+    return capture
 
 
 def battlefield():
@@ -128,7 +137,7 @@ class VisualEvidence(unittest.TestCase):
         old = shop_evidence(im).box
         ImageDraw.Draw(im).rectangle((107, 30, 197, 203), fill="white")
         layout = GameLayout(-1920, 50, 1920, 1080)
-        with patch("shop.capture_rgb", return_value=np.asarray(im)):
+        with patch("shop.capture_rgb", side_effect=replay(np.asarray(im))):
             result = capture_shop(layout, old, (-1599, 140, -1326, 662))
         self.assertTrue(result.keep)
         self.assertGreater(result.dark, .9)
@@ -237,10 +246,36 @@ class ShopPolling(unittest.TestCase):
         self.front = GameLayout(-1920, 0, 1920, 1080)
         self.focus = self.enterContext(patch("runtime.foreground_layout", return_value=self.front))
         self.tab = self.enterContext(patch("runtime.tab_down", return_value=False))
-        self.grab = self.enterContext(patch("shop.capture_rgb", return_value=np.asarray(panel("cards"))))
+        self.ocr = self.rt.shop_detector.engine = Mock()
+        self.ocr.recognize.return_value = ["推荐装备"]
+        self.grab = self.enterContext(patch("shop.capture_rgb", side_effect=replay(np.asarray(panel("cards")))))
         self.rt._poll_shop()
         self.rt._poll_shop()
         self.assertTrue(self.rt.shop_open)
+
+    def test_cold_ocr_cannot_open_a_shop_that_already_closed(self):
+        self.rt._reset_shop()
+        self.ocr.recognize.reset_mock()
+        def delayed(images):
+            self.grab.side_effect = replay(np.asarray(battlefield()))
+            return ["全部装备"]
+        self.ocr.recognize.side_effect = delayed
+        with patch("shop_ocr.time.perf_counter", side_effect=[0, .5]):
+            self.assertEqual(self.rt._poll_shop(), "moving")
+        self.assertFalse(self.rt.shop_open)
+        self.ocr.recognize.assert_called_once()
+
+    def test_battle_scoreboard_and_tracking_cost_no_extra_ocr(self):
+        self.ocr.recognize.assert_called_once()
+        self.ocr.reset_mock()
+        self.rt._poll_shop()
+        self.rt._reset_shop()
+        for image in (battlefield(), scoreboard(), scene(1920, 1080, ("灵巧",)*3)):
+            self.grab.side_effect = replay(np.asarray(image))
+            self.rt._poll_shop()
+            self.assertFalse(self.rt.shop_open)
+        self.ocr.start.assert_not_called()
+        self.ocr.recognize.assert_not_called()
 
     def test_tab_high_bit_only(self):
         with patch.object(ctypes.windll.user32, "GetAsyncKeyState", side_effect=[1, -32768]) as key:
@@ -263,12 +298,12 @@ class ShopPolling(unittest.TestCase):
     def test_shop_events_only_on_change_and_reset(self):
         events = self.rt.events
         self.assertEqual(events.get_nowait(), ("shop", ("42", self.front)))
-        self.grab.return_value = np.asarray(battlefield())
+        self.grab.side_effect = replay(np.asarray(battlefield()))
         self.rt._poll_shop()
         self.assertTrue(events.empty())
         self.rt._poll_shop()
         self.assertEqual(events.get_nowait(), ("shop", None))
-        self.grab.return_value = np.asarray(panel("all"))
+        self.grab.side_effect = replay(np.asarray(panel("all")))
         self.rt._poll_shop()
         self.assertEqual(events.get_nowait(), ("shop", ("42", self.front)))
         self.rt.shop_cards = True
@@ -302,7 +337,7 @@ class ShopPolling(unittest.TestCase):
         self.assertTrue(self.rt.shop_open)
         self.rt.client_state = State("InProgress", 2400, hero="51", game_id="new")
         self.focus.side_effect = None
-        self.grab.return_value = np.asarray(battlefield())
+        self.grab.side_effect = replay(np.asarray(battlefield()))
         self.rt._poll_shop()
         self.assertFalse(self.rt.shop_open)
 
@@ -316,7 +351,10 @@ class ShopPolling(unittest.TestCase):
         self.focus.return_value = None
         with tempfile.TemporaryDirectory() as temp:
             with zipfile.ZipFile(self.rt.save_diagnostic(temp, self.rt.client_state)) as archive:
-                frame = json.loads(archive.read("diagnostic.json"))["shop"]["last_frame"]
+                shop = json.loads(archive.read("diagnostic.json"))["shop"]
+                self.assertEqual(shop["semantic"]["result"], "accepted")
+                self.assertEqual(shop["semantic"]["summary"], "推荐装备")
+                frame = shop["last_frame"]
                 self.assertTrue(frame["open"])
                 self.assertGreater(frame["horizontal"], .35)
                 self.assertEqual(archive.namelist(), ["diagnostic.json"])
@@ -364,3 +402,193 @@ class DesktopCapture(unittest.TestCase):
                     capture_rgb(0, 0, 640, 360, (640, 360))
         self.assertEqual(handles(), before)
         print("GDI 2K p50/p95 ms", np.percentile(times, (50, 95)))
+
+
+def labeled_panel(scale, title, footer="", *, page="all", pos=(46, 30), size=(372, 244)):
+    # Render text at physical resolution, independently of the detector crop.
+    image = panel(page, pos, size).resize((640*scale, 360*scale))
+    draw = ImageDraw.Draw(image)
+    x, y = pos
+    w, h = size
+    font = ImageFont.truetype("C:/Windows/Fonts/msyhbd.ttc", round(6*scale*h/244))
+    for label, dy in ((title, .04), (footer, .94)):
+        draw.text(((x+w*.12)*scale, (y+h*dy)*scale), label, font=font, anchor="lm", fill="#e4d6b2")
+    if page == "detail":
+        # Opaque hover detail hides the entire tab row, leaving the lower controls.
+        draw.rectangle(((x+12)*scale, (y+2)*scale, (x+w-5)*scale, (y+18)*scale), fill="#0d151f")
+    return np.asarray(image)
+
+
+class SemanticGate(unittest.TestCase):
+    def setUp(self):
+        self.ocr = Mock()
+        self.detector = ShopDetector(self.ocr)
+        self.strong = Evidence(box=(46, 30, 372, 244), detected=True, strong=True)
+        self.bands = np.zeros((200, 1100), np.uint8)
+
+    def observe(self, sample):
+        d = self.detector
+        verdict = d.review(sample, self.bands) if d.needs_review(sample) else None
+        return d.observe(sample, verdict)
+
+    def test_whitelist_and_privacy(self):
+        for text in ("全部装各", "所 有 裝 備", "装备方案", "配装方案", "所有物品", "推荐装备", "热门装备",
+                     "可用装备", "撤 销", "出售", "ALL ITEMS", "ITEM SETS", "recommended", "UNDO",
+                     "SELL", "PURCHASE", "全部 物理\n装备", "推荐\n搜索", "购买 ３５０", "购买金币"):
+            with self.subTest(text=text):
+                accepted, summary = shop_text("Player_8527 " + text + " 敏感内容")
+                self.assertTrue(accepted)
+                self.assertNotRegex(summary, "PLAYER|8527|敏感|350")
+        for text in ("", "伤害 死亡 确定 取消 设置 英雄", "死亡回放", "全部 英雄", "推荐", "搜索", "购买",
+                     "装备", "购买英雄", "SELLER", "UNDONE", "装备伤害 造价 3200", "金币 1000"):
+            self.assertFalse(shop_text(text)[0], text)
+
+    def test_reject_strong_cache_expiry_and_one_call(self):
+        self.ocr.recognize.return_value = ["死亡回放 玩家123"]
+        with patch("shop_ocr.time.monotonic", return_value=1) as clock:
+            self.assertFalse(self.observe(self.strong))
+            for _ in range(8):
+                self.assertFalse(self.observe(self.strong))
+            self.ocr.recognize.assert_called_once()
+            self.assertEqual(len(self.ocr.recognize.call_args.args[0]), 1)
+            self.assertTrue(self.detector.last_review["cached"])
+            self.assertEqual(self.detector.last_review["summary"], "死亡回放")
+            clock.return_value = 2.01
+            self.assertFalse(self.observe(self.strong))
+            self.assertEqual(self.ocr.recognize.call_count, 2)
+
+    def test_unavailable_requires_stable_strong_frames_then_recovers(self):
+        self.ocr.start.side_effect = OSError("no language")
+        with patch("shop_ocr.time.monotonic", return_value=1) as clock:
+            self.assertFalse(self.observe(self.strong))
+            self.assertEqual(self.detector.last_review["result"], "ocr_unavailable")
+            self.assertFalse(self.observe(Evidence(box=self.strong.box, detected=True)))
+            self.assertFalse(self.observe(Evidence(box=(260, 30, 372, 244), detected=True, strong=True)))
+            self.assertEqual([self.observe(self.strong) for _ in range(3)], [False, False, True])
+            self.ocr.start.assert_called_once()
+            self.ocr.close.assert_called_once()
+            self.detector.reset()
+            clock.return_value = 32
+            self.ocr.start.side_effect = None
+            self.ocr.recognize.return_value = ["出售"]
+            self.assertTrue(self.observe(self.strong))
+            self.assertEqual(self.detector.last_review["result"], "accepted")
+
+    def test_recovery_rechecks_an_already_open_fallback(self):
+        self.ocr.start.side_effect = OSError()
+        with patch("shop_ocr.time.monotonic", return_value=1) as clock:
+            for _ in range(3):
+                self.observe(self.strong)
+            self.assertTrue(self.detector.open)
+            clock.return_value = 32
+            self.ocr.start.side_effect = None
+            self.ocr.recognize.return_value = ["设置"]
+            self.assertEqual([self.observe(self.strong) for _ in range(2)], [True, False])
+            self.ocr.recognize.assert_called_once()
+
+    def test_transient_error_does_not_bypass_gate(self):
+        self.ocr.recognize.side_effect = TimeoutError()
+        for _ in range(5):
+            self.assertFalse(self.observe(self.strong))
+        self.assertEqual(self.detector.last_review["result"], "ocr_error")
+        self.ocr.close.assert_called_once()
+
+    def test_weak_confirmed_once_keep_recheck_and_box_jump(self):
+        self.ocr.recognize.return_value = ["推荐装备"]
+        self.assertTrue(self.observe(Evidence(box=self.strong.box, detected=True)))
+        for _ in range(25):
+            self.assertTrue(self.observe(self.strong))
+        soft = Evidence(box=self.strong.box, keep=True)
+        for _ in range(14):
+            self.assertTrue(self.observe(soft))
+        self.ocr.recognize.assert_called_once()
+        self.assertTrue(self.observe(soft))
+        self.assertEqual(self.ocr.recognize.call_count, 2)
+        self.ocr.recognize.return_value = ["伤害"]
+        jump = Evidence(box=(260, 30, 372, 244), detected=True, strong=True)
+        self.assertEqual([self.observe(jump) for _ in range(2)], [True, False])
+        self.assertEqual(self.ocr.recognize.call_count, 3)
+
+
+class ShopWinRT(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.engine = WinOCR()
+        cls.addClassCleanup(cls.engine.close)
+
+    def setUp(self):
+        self.rt = Runtime(Mock(heroes={}, manifest={}))
+        self.rt.shop_detector.engine = self.engine
+        self.rt.client_state = State("InProgress", 2400, hero="51", game_id="42")
+        self.rt.detect_shop = True
+        self.focus = self.enterContext(patch("runtime.foreground_layout"))
+        self.enterContext(patch("runtime.tab_down", return_value=False))
+        self.grab = self.enterContext(patch("shop.capture_rgb"))
+
+    def frame(self, rgb):
+        self.focus.return_value = GameLayout(-1920, 0, rgb.shape[1], rgb.shape[0])
+        self.grab.side_effect = replay(rgb)
+        self.rt._poll_shop()
+        return self.rt.shop_status["semantic"]
+
+    def test_physical_shop_controls(self):
+        for scale in (3, 4, 6):
+            for page, title, footer, pos, size in (
+                    ("cards", "推荐装备", "", (46, 30), (372, 244)),
+                    ("all", "全部装备", "", (46, 30), (372, 244)),
+                    ("sets", "装备方案", "", (46, 30), (372, 244)),
+                    ("empty", "所有装备", "", (46, 30), (372, 244)),
+                    ("detail", "全部装备", "撤销       出售", (46, 30), (372, 244)),
+                    ("one", "全部装备", "", (303, 117), (306, 201))):
+                with self.subTest(scale=scale, page=page):
+                    self.rt._reset_shop()
+                    status = self.frame(labeled_panel(scale, title, footer, page=page, pos=pos, size=size))
+                    print("WinRT shop", scale*360, page, status)
+                    self.assertTrue(self.rt.shop_status["last_frame"]["detected"])
+                    self.assertTrue(self.rt.shop_open, status)
+                    self.assertEqual(status["result"], "accepted")
+                    if page == "detail":
+                        self.assertNotIn("全部", status["summary"])
+
+    def test_pil_fallback_reads_physical_bands(self):
+        self.grab.side_effect = OSError()
+        self.focus.return_value = GameLayout(-1920, 0, 1920, 1080)
+        with patch("shop.ImageGrab.grab", return_value=Image.fromarray(labeled_panel(3, "全部装备"))):
+            self.assertEqual(self.rt._poll_shop(), "tracking")
+        self.assertEqual(self.rt.shop_status["semantic"]["result"], "accepted")
+
+    def test_geometric_impostors_then_real_shop(self):
+        for title, footer in (("死亡回放", "英雄伤害 2200"), ("设置 热键 视频", "确定 取消"),
+                              ("深渊边缘 聊天", "投降 同意 拒绝"), ("梦魇", "视野范围缩小"),
+                              ("记分板 5 对 5", "击杀 死亡 助攻"), ("选择一个强化符文", "刷新")):
+            for scale in (3, 4, 6):
+                with self.subTest(title=title, scale=scale):
+                    self.rt._reset_shop()
+                    fake = labeled_panel(scale, title, footer)
+                    status = self.frame(fake)
+                    self.assertTrue(self.rt.shop_status["last_frame"]["strong"])
+                    self.assertFalse(self.rt.shop_open)
+                    self.assertEqual(status["result"], "rejected")
+                    self.assertTrue(self.frame(fake)["cached"])
+                    status = self.frame(labeled_panel(scale, "全部装备", footer))
+                    self.assertFalse(status["cached"])
+                    self.assertTrue(self.rt.shop_open, status)
+
+    def test_real_worker_finally_reaps_ocr_process(self):
+        engine = self.rt.shop_detector.engine = WinOCR()
+        self.addCleanup(engine.close)
+        self.focus.return_value = GameLayout(0, 0, 1920, 1080)
+        self.grab.side_effect = replay(labeled_panel(3, "全部装备"))
+        processes = []
+
+        def finish(delay):
+            processes.append(engine.process)
+            self.rt.done.set()
+
+        with patch.object(self.rt.done, "wait", side_effect=finish):
+            self.rt._shop()
+        self.assertTrue(self.rt.shop_open)
+        self.assertEqual(len(processes), 1)
+        self.assertIsNotNone(processes[0].poll())
+        self.assertIsNone(engine.process)
+        self.assertFalse(engine.reader.is_alive())

@@ -21,7 +21,8 @@ _gdi.CreateDIBSection.restype = wt.HBITMAP
 _gdi.SelectObject.restype = wt.HGDIOBJ
 
 
-def capture_rgb(x, y, width, height, size):
+def capture_rgb(x, y, width, height, size, *, analyze=None):
+    """Optional analyzer may copy ROIs while the full-resolution DIB is alive."""
     screen = _user.GetDC(None)
     if not screen:
         raise OSError("GetDC")
@@ -47,8 +48,9 @@ def capture_rgb(x, y, width, height, size):
             raise OSError("BitBlt")
         pixels = (ct.c_ubyte * (w*h*4)).from_address(data.value)
         bgra = np.frombuffer(pixels, dtype=np.uint8).reshape(h, w, 4)
-        bgra = cv2.resize(bgra, size, interpolation=cv2.INTER_AREA)
-        return cv2.cvtColor(bgra, cv2.COLOR_BGRA2RGB)
+        small = cv2.resize(bgra, size, interpolation=cv2.INTER_AREA)
+        rgb = cv2.cvtColor(small, cv2.COLOR_BGRA2RGB)
+        return analyze(rgb, bgra) if analyze else rgb
     finally:
         if original:
             _gdi.SelectObject(dc, original)

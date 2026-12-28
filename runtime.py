@@ -12,7 +12,8 @@ import zipfile
 from augment_scanner import Scanner, WinOCR, foreground_layout
 from bench_runtime import BenchRunner
 from post_game import FinishTracker, fetch_report
-from shop import Debounce, FOCUS_GRACE, FRAME, capture_shop, sidebar_rect, tab_down
+from shop import FOCUS_GRACE, FRAME, capture_shop_frame, sidebar_rect, tab_down
+from shop_ocr import ShopDetector, same_controls
 from data_engine import atomic_write
 from game_profiles import AUTO, MAYHEM, TFT_PROFILES, recognition_profile
 from game_version import client_version, installed_version
@@ -53,7 +54,7 @@ class Runtime:
         self.shop_status = {"reason": "idle"}
         self.shop_history = ()
         self.shop_cards = False
-        self.shop_detector = Debounce()
+        self.shop_detector = ShopDetector(WinOCR())
         self.shop_key = self.shop_lost_at = None
         self.history_finished = queue.Queue()
         self.done = threading.Event()
@@ -208,7 +209,7 @@ class Runtime:
     def _reset_shop(self):
         self._set_shop(None)
         self.shop_key = self.shop_lost_at = None
-        self.shop_detector = Debounce()
+        self.shop_detector.reset()
 
     def _shop_tab(self):
         # TAB can cover a confirmed shop. Forget only pending changes.
@@ -242,7 +243,19 @@ class Runtime:
             if tab_down():
                 return self._shop_tab()
             exclude = sidebar_rect(sidebar)
-            sample = capture_shop(front, d.box, exclude)
+            sample, bands = capture_shop_frame(front, d.box, exclude, d.needs_review)
+            verdict = None
+            if bands is not None:
+                if tab_down():
+                    return self._shop_tab()
+                verdict = d.review(sample, bands)
+                # Cold startup can outlive a brief shop visit. Recheck pixels
+                # before showing anything, without a second OCR request.
+                if verdict == "accepted" and d.last_review["ms"] >= 100:
+                    fresh, controls = capture_shop_frame(front, d.box, exclude, d.needs_review)
+                    if not same_controls(bands, controls):
+                        return "moving"
+                    sample = fresh
             # Don't count a frame grabbed during Alt+Tab, HUD movement or a
             # transition to card selection as positive or negative evidence.
             if self.shop_cards or not self.detect_shop or state.match_key != self.client_state.match_key:
@@ -254,8 +267,8 @@ class Runtime:
                 self.shop_lost_at = None
                 if tab_down():
                     return self._shop_tab()
-                self._set_shop(key if d.observe(sample) else None)
-                self.shop_status = {"last_frame": {
+                self._set_shop(key if d.observe(sample, verdict) else None)
+                self.shop_status = {"semantic": d.last_review, "last_frame": {
                     "at": datetime.now().astimezone().isoformat(), "client": (front.width, front.height),
                     "normalized": FRAME, "masked": bool(exclude), **asdict(sample),
                     "open": d.open, "streak": d.streak}}
@@ -271,6 +284,12 @@ class Runtime:
         return reason + ("_grace" if self.shop_open else "")
 
     def _shop(self):
+        try:
+            self._shop_loop()
+        finally:
+            self.shop_detector.engine.close()
+
+    def _shop_loop(self):
         while not self.done.is_set():
             start = time.monotonic()
             try:
