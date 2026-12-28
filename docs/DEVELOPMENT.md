@@ -8,7 +8,7 @@
 - **核心模块**：
   - `overlay_app.py` / `ui_theme.py` / `hud_ui.py`：主面板与 PRTS 工业战术视觉系统
   - `lcu_client.py` / `runtime.py` / `mmr_estimator.py`：LCU / Live Client Data（`127.0.0.1:2999`）监听与隐藏分估算
-  - `team_hud.py`：按客户端及游戏前台窗口定位的队伍战绩浮窗，复用选人查询结果
+  - `team_hud.py`：选人席位标签与局内队伍战绩浮窗，复用选人查询结果
   - `augment_scanner.py` / `winrt_ocr.ps1` / `card_overlay.py`：海斗选卡 OCR 识别与卡下穿透徽章
   - `playstyles.py` / `recommender.py`：173 位英雄流派体系与差异化海克斯推荐
   - `shop.py` / `shop_ui.py`：商店 CV 快筛 + WinRT OCR 上下栏语义终审与出装侧栏
@@ -42,8 +42,8 @@ python -m unittest tests.test_tft.TFTWinRTTests.test_public_chinese_gameplay_cap
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./build_portable.ps1
-./tests/smoke_portable.ps1 -Archive './dist/LOL海克斯大乱斗助手_便携版_v1.8.zip'
-Get-FileHash -Algorithm SHA256 './dist/LOL海克斯大乱斗助手_便携版_v1.8.zip'
+./tests/smoke_portable.ps1 -Archive './dist/LOL海克斯大乱斗助手_便携版_v1.8.1.zip'
+Get-FileHash -Algorithm SHA256 './dist/LOL海克斯大乱斗助手_便携版_v1.8.1.zip'
 ```
 
 ## 4. Git 与 GitHub 发版规范
