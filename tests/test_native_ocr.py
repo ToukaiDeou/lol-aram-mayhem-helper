@@ -83,6 +83,8 @@ class NativeOCR(unittest.TestCase):
                    side_effect=lambda *p: Path("missing.exe") if p[0] == "assets" else resource_path(*p)):
             self.assertEqual(actual, self.exercise(False, samples))
         self.assertEqual(list(map(normalize, actual["三选一"])), ["泰坦的坚决", "珠光护手", "玻璃大炮"])
+        self.assertEqual(actual["单刷"], actual["三选一"][1:2])
+        self.assertEqual(list(map(normalize, actual["四选一"])), ["玻璃大炮", "泰坦的坚决", "珠光护手", "歌利亚巨人"])
         self.assertEqual(list(map(normalize, actual["二字"])), ["灵巧", "冰寒", "大力"])
         self.assertEqual(list(map(normalize, actual["双行"][0].splitlines())), ["升级", "风暴狂涌"])
         self.assertEqual(shop_text(actual["商店"][0]), (True, "全部装备 出售"))
