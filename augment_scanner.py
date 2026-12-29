@@ -144,6 +144,8 @@ class WinOCR:
         if not line:
             raise OSError("WinRT OCR 工作进程已退出，请检查简体中文 OCR 语言包")
         reply = json.loads(line)
+        if not isinstance(reply, dict):
+            raise ValueError("WinRT OCR 返回格式异常")
         if "error" in reply:
             raise OSError(reply["error"])
         return reply
@@ -152,11 +154,22 @@ class WinOCR:
         if self.process and self.process.poll() is None:
             return
         self._stop()
-        self.mail = queue.Queue()
+        worker = resource_path("assets", "WinRTOcrWorker.exe")
+        if worker.is_file():
+            try:
+                self._launch([str(worker)])
+                return
+            except (OSError, ValueError):
+                # Missing language/runtime, invalid executable or failed handshake.
+                self._stop()
         powershell = Path(os.environ.get("SystemRoot", r"C:\Windows"))/"System32/WindowsPowerShell/v1.0/powershell.exe"
+        self._launch([str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                      "-File", str(resource_path("winrt_ocr.ps1"))])
+
+    def _launch(self, command):
+        self.mail = queue.Queue()
         proc = self.process = subprocess.Popen(
-            [str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-File", str(resource_path("winrt_ocr.ps1"))],
+            command,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW)
         def read(pipe, inbox):
@@ -168,7 +181,8 @@ class WinOCR:
         self.reader = threading.Thread(target=read, args=(proc.stdout, self.mail), daemon=True)
         self.reader.start()
         try:
-            if not self._receive().get("ready"):
+            ready = self._receive()
+            if ready.get("ready") is not True:
                 raise OSError("WinRT OCR 初始化失败")
         except Exception:
             self._stop()

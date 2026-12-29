@@ -76,6 +76,7 @@ Write-Host "[2/4] Building standalone EXE via PyInstaller..."
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed ($LASTEXITCODE)" }
 
 Write-Host "[3/4] Copying bundled runtime data & assets..."
+& (Join-Path $ProjectDir 'ocr_worker/build.ps1')
 $BundleDir = Join-Path $BuildRoot "dist\$AppName"
 $Compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $Compiler /nologo /target:winexe /codepage:65001 "/out:$BundleDir\PortableUpdate.exe" (Join-Path $ProjectDir 'launcher\portable_update.cs')

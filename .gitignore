@@ -13,6 +13,7 @@ venv/
 dist/
 build/
 *.spec
+/assets/WinRTOcrWorker.exe
 
 # 只忽略运行时锁，离线清单、校验证据和数据对象随版本提交
 /cache/.write.lock
