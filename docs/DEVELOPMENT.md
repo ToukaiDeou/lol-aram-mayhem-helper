@@ -32,6 +32,7 @@ pwsh -NoProfile -File ./ocr_worker/build.ps1
 python -m unittest discover -v
 ```
 
+- 选卡和云顶演示测试默认采集屏幕。在非输入桌面上，Windows 不提供屏幕截图，测试会读取 Tk 画布中实际绘制的演示卡片，交给原有 WinRT OCR 识别，并在日志中标明。
 - 仓库内置海斗 `seq 24 / 25` 清单供回归对比，运行基线为最新海斗快照与云顶缓存。
 - 单独复现云顶中文实拍 OCR 回放：
 
@@ -46,8 +47,8 @@ python -m unittest tests.test_tft.TFTWinRTTests.test_public_chinese_gameplay_cap
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./build_portable.ps1
 ./tests/smoke_portable.ps1
-./tests/smoke_portable.ps1 -FromArchive "$env:TEMP/LOL海克斯大乱斗助手_便携版_v1.8.1.zip"
-Get-FileHash -Algorithm SHA256 './dist/LOL海克斯大乱斗助手_便携版_v1.9.zip'
+./tests/smoke_portable.ps1 -FromArchive "$env:TEMP/LOL海克斯大乱斗助手_便携版_v1.9.zip"
+Get-FileHash -Algorithm SHA256 './dist/LOL海克斯大乱斗助手_便携版_v1.9.1.zip'
 ```
 
 ## 4. Git 与 GitHub 发版规范
@@ -61,7 +62,7 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push --atomic origin main refs/tags/vX.Y.Z
 ```
 
-4. 在 GitHub Releases 建立草稿，上传 `LOL-ARAM-Mayhem-Helper_Portable_v1.9.zip`，核对文件名、字节数与 SHA-256 后发布为正式版。跨版本测试从 Git 读取 v1.8.1 更新器源码，仅用本地 ZIP 模拟网络响应，再运行旧便携包内的更新器验证替换和重启。
+4. 在 GitHub Releases 建立草稿，上传 `LOL-ARAM-Mayhem-Helper_Portable_v1.9.1.zip`，核对文件名、字节数与 SHA-256 后发布为正式版。跨版本测试从 Git 读取 v1.9 更新器源码，仅用本地 ZIP 模拟网络响应，再运行旧便携包内的更新器验证替换和重启。
 
 ## 5. 数据口径与诊断排查
 

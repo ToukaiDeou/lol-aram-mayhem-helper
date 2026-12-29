@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Archive = "$PSScriptRoot\..\dist\LOL海克斯大乱斗助手_便携版_v1.9.zip",
+    [string]$Archive = "$PSScriptRoot\..\dist\LOL海克斯大乱斗助手_便携版_v1.9.1.zip",
     [string]$PythonExe = "E:\ComfyUI-aki-v3.2\python\python.exe",
     [string]$BundleDirectory,
     [int]$ExpectedIntegrity,
@@ -66,7 +66,7 @@ try {
     if (!(Test-Path -LiteralPath (Join-Path $Bundle '便携版启动说明.txt') -PathType Leaf)) {
         throw 'Placement instructions are missing'
     }
-    $Expected = if ($FromArchive -and !$BundleDirectory) { 'v1.8.1' } else { 'v1.9' }
+    $Expected = if ($FromArchive -and !$BundleDirectory) { 'v1.9' } else { 'v1.9.1' }
     $Instructions = Join-Path $Bundle '便携版启动说明.txt'
     if (!(Test-Path -LiteralPath (Join-Path $Bundle 'PortableUpdate.exe') -PathType Leaf) -or
         !(Get-Content -LiteralPath $Instructions -TotalCount 1).StartsWith("Version $Expected |")) {
@@ -138,11 +138,11 @@ try {
         if ($FromArchive) {
             $StageName = & $PythonExe "$PSScriptRoot/stage_upgrade.py" $Bundle $Archive $Local
             if ($LASTEXITCODE -or $StageName -cnotmatch '^\.upgrade-[a-z0-9_]{8}$') {
-                throw 'v1.8.1 updater rejected the new archive'
+                throw 'v1.9 updater rejected the new archive'
             }
             $Stage = Join-Path $Bundle $StageName
         } else {
-            $Stage = Join-Path $Bundle '.upgrade-test0190'
+            $Stage = Join-Path $Bundle '.upgrade-test0191'
             Expand-Archive -LiteralPath $Archive -DestinationPath $Stage
             Copy-Item -LiteralPath (Join-Path $Bundle 'PortableUpdate.exe') -Destination $Stage
         }
@@ -165,10 +165,10 @@ try {
             ![HudSmokeWindow]::PostMessage($Window, 16, 0, 0) -or !$Process.WaitForExit(20000) -or $Process.ExitCode) {
             throw 'Restart or cleanup failed'
         }
-        if (!(Get-Content -LiteralPath $Instructions -TotalCount 1).StartsWith('Version v1.9 |')) {
+        if (!(Get-Content -LiteralPath $Instructions -TotalCount 1).StartsWith('Version v1.9.1 |')) {
             throw 'Updated release did not match the target'
         }
-        "OK: $Expected -> v1.9 portable program replacement, confirmed restart, staging cleanup and exit"
+        "OK: $Expected -> v1.9.1 portable program replacement, confirmed restart, staging cleanup and exit"
     }
     $Start.FileName = Join-Path $Bundle 'assets/WinRTOcrWorker.exe'
     $Start.WorkingDirectory = $Bundle
