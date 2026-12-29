@@ -18,6 +18,7 @@ from card_overlay import PASSIVE, style
 from game_profiles import AUTO, MAYHEM, OTHER, TFT_DOUBLE, TFT_STANDARD, TFT_UNKNOWN, recognition_profile
 from lcu_client import LocalAPI, Monitor, State, flow_state
 from overlay_app import App
+from tests.demo_capture import prepare_demo_capture
 from tft_data import AUGMENT_TIERS, TFTSnapshot, TFTStore
 from tft_guide import COST_COLORS, SAMPLE_FILTERS, SORTS, stage_notes
 from tft_scanner import TFTLayout, TFTScanner, demo_frame
@@ -289,6 +290,7 @@ class TFTGuiTests(unittest.TestCase):
         app.root.update()
         app.book.select(app.tft_tab)
         app.guide.pin()
+        prepare_demo_capture(self, app.overlay, "tft_background")
         app.demo_tft()
         self.pump(lambda: len(app.overlay.drawn) == 3)
         self.assertEqual(style(app.overlay.win) & PASSIVE, PASSIVE)

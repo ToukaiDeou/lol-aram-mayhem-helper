@@ -1,5 +1,3 @@
-import ctypes
-from ctypes import wintypes
 import gc
 import json
 import tempfile
@@ -21,21 +19,7 @@ from lcu_client import LocalAPI, State
 from overlay_app import App
 from recommender import rank_cards, short_reason
 from tests import mayhem_v25
-
-
-def on_input_desktop():
-    # Locked Windows sessions run on Winlogon; GDI cannot capture the test's Tk window there.
-    user32.OpenInputDesktop.restype = wintypes.HANDLE
-    desktop = user32.OpenInputDesktop(0, False, 1)  # DESKTOP_READOBJECTS
-    if not desktop:
-        return False
-    try:
-        name = ctypes.create_unicode_buffer(256)
-        size = wintypes.DWORD()
-        return bool(user32.GetUserObjectInformationW(wintypes.HANDLE(desktop), 2, name,
-                    ctypes.sizeof(name), ctypes.byref(size)) and name.value.casefold() == "default")
-    finally:
-        user32.CloseDesktop(wintypes.HANDLE(desktop))
+from tests.demo_capture import prepare_demo_capture
 
 
 class GuiSmoke(unittest.TestCase):
@@ -84,13 +68,7 @@ class GuiSmoke(unittest.TestCase):
             self.assertTrue(rows[0][0].startswith("我 · "))
             self.assertEqual(rows[0][2:6], ("2480", "高分前5%", "72%", "25 / 较高"))
             self.assertEqual(rows[4][-1], "战绩隐藏")
-            if not on_input_desktop():
-                layout = app.screen_layout()
-                demo = scene(layout.width, layout.height, [app.data.augments[k]["name"] for k in DEMO_IDS])
-                l, t, r, b = layout.strip()
-                strip = demo.crop((l-layout.left, t-layout.top, r-layout.left, b-layout.top))
-                self.enterContext(patch("augment_scanner.ImageGrab.grab", return_value=strip))
-                print("GUI | 桌面已锁定，使用相同的演示标题带验证 WinRT 和窗口联动", flush=True)
+            prepare_demo_capture(self, app.overlay, "background")
             app.demo_cards()
             self.pump(lambda: len(app.overlay.drawn) == 3)
             self.assertEqual(tuple(app.ids), DEMO_IDS)
