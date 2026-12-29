@@ -5,6 +5,9 @@ import json
 import time
 from tkinter import font
 
+from PIL import Image, ImageDraw
+import layered_hud
+
 from augment_scanner import GameLayout, _game_image
 from card_overlay import KEY, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, handle, set_passive, user32
 from game_profiles import ACTIVE_PHASES, TFT_PROFILES
@@ -106,6 +109,7 @@ class DraftHud(Hud):
         self.canvas.configure(bg=KEY)
         self.layout = self.scene = self.rows = None
         self.drawn = {}
+        self.layered = True
 
     def passive(self):
         set_passive(self.win)
@@ -144,19 +148,45 @@ class DraftHud(Hud):
                           font=face, tags=tag)
             cursor += face.measure(text)
 
-    def preview(self, names):
+    def preview(self, names, frame=None):
         c = self.canvas
         px = self.px
-        c.create_rectangle(0, px(63), px(400), px(630), fill="#08141C", outline="#685434")
-        c.create_text(px(22), px(95), text="选人预览", anchor="w",
-                      font=self.face(px(16)), fill="#CDB986")
+        pen = ImageDraw.Draw(frame) if frame is not None else None
+
+        def rect(box, fill, outline):
+            if pen:
+                pen.rectangle(box, fill, outline)
+            else:
+                c.create_rectangle(*box, fill=fill, outline=outline)
+
+        def label(x, y, text, ink, size=16, center=False):
+            if pen:
+                pen.text((x, y), text, ink, layered_hud.face(px(size)), anchor="mm" if center else "lm")
+            else:
+                c.create_text(x, y, text=text, anchor="center" if center else "w",
+                              font=self.face(px(size)), fill=ink)
+
+        rect((0, px(63), px(400), px(630)), "#08141C", "#685434")
+        label(px(22), px(95), "选人预览", "#CDB986")
         for i, (name, hero) in enumerate(names):
             y = 118+i*100
-            c.create_rectangle(px(21), px(y), px(385), px(y+100), fill="#12232F", outline="#414034")
-            c.create_oval(px(70), px(y+13), px(145), px(y+88), outline="#AE915A", width=2)
-            c.create_text(px(108), px(y+50), text=f"0{i+1}", fill="#CDB986", font=self.face(px(24)))
+            rect((px(21), px(y), px(385), px(y+100)), "#12232F", "#414034")
+            oval = pen.ellipse if pen else c.create_oval
+            oval((px(70), px(y+13), px(145), px(y+88)), outline="#AE915A", width=2)
+            label(px(108), px(y+50), f"0{i+1}", "#CDB986", 24, True)
             for dy, text, ink in ((39, hero, "#E6DABF"), (62, name, "#B4B2A7")):
-                c.create_text(px(158), px(y+dy), text=text, anchor="w", fill=ink, font=self.face(px(16)))
+                label(px(158), px(y+dy), text, ink)
+
+    def render_frame(self):
+        w, h, names = self.scene
+        frame = Image.new("RGBA", (self.width, self.height))
+        if names:
+            self.preview(names, frame)
+        summary, seats = draft_boxes(w, h)
+        for tag, box in [("summary", summary), *[(f"seat{i}", b) for i, b in enumerate(seats)]]:
+            tier, parts, me = self.drawn[tag]
+            layered_hud.draw_strip(frame, box, parts, DRAFT_INK[tier], me, self.scale)
+        return frame
 
     def show(self, client, rows, demo=False):
         w, h = client.width, client.height
@@ -170,13 +200,28 @@ class DraftHud(Hud):
             if demo:
                 self.preview(names)
             self.rows = None
-        if self.rows != rows:
+        changed = self.rows != rows
+        if changed:
             self.rows = rows
             self.paint(rows, w, h)
-        if not self.visible or client != self.layout:
+        first = not self.visible
+        size = (self.px(400), self.px(632)) if demo else (w, h)
+        if first or client != self.layout or (self.width, self.height) != size:
             self.layout = client
-            self.width, self.height = (self.px(400), self.px(632)) if demo else (w, h)
+            self.width, self.height = size
             self.place(client.left, client.top)
+        if self.layered and (first or changed):
+            try:
+                frame = self.render_frame()
+                if first:
+                    layered_hud.reset_layer(self.win)
+                layered_hud.present(self.win, frame, client.left, client.top)
+            except (OSError, ValueError, MemoryError, AttributeError, ctypes.ArgumentError):
+                # Restore Tk color-key redirection even after a failed ULW call.
+                self.layered = False
+                self.win.attributes("-transparentcolor", "")
+                self.win.attributes("-transparentcolor", KEY)
+                self.passive()
 
     def paint(self, rows, w, h):
         summary, seats = draft_boxes(w, h)
@@ -304,7 +349,8 @@ class GamePanel(Hud):
         self.app = app
         self.toggle = toggle
         self.body = Hud(app.root)
-        self.body.win.attributes("-alpha", .99)
+        self.win.attributes("-alpha", .95)
+        self.body.win.attributes("-alpha", .94)
         set_passive(self.body.win)
         self.drag = self.drawn = None
         self.folded = False

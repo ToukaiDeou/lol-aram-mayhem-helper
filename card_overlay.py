@@ -7,7 +7,7 @@ from tkinter import font as tkfont
 from PIL import ImageTk
 
 from recommender import short_reason
-from ui_theme import (AK_CYAN, AK_YELLOW, BG_CARD, BG_DEEP, BORDER_ACCENT, BORDER_SUBTLE,
+from ui_theme import (AK_CYAN, AK_YELLOW, BG_DEEP, BORDER_ACCENT,
                       FONT_FAMILY, FONT_MONO, GRADE_COLORS, TEXT_PRIMARY, TEXT_SECONDARY, WARN_FG)
 
 KEY = "#ff00fe"
@@ -228,9 +228,9 @@ class CardOverlay:
         b = geo.border
         hb = top + header_bottom
         canvas = self.canvas
-        canvas.create_rectangle(*box, fill=BG_DEEP, outline=BORDER_ACCENT, width=b, tags="badge")
+        canvas.create_rectangle(*box, fill="#0B1119", outline=BORDER_ACCENT, width=b, tags="badge")
         canvas.create_polygon(left+b, top+b, right-b, top+b, right-b, hb, left+b, hb,
-                              fill=BG_CARD, tags="badge")
+                              fill="#192734", tags="badge")
         if badge:
             edge = left + geo.fonts["rank"].measure(badge) + 2*geo.pad
             canvas.create_polygon(left+b, top+b, edge+geo.pad, top+b, edge, hb, left+b, hb,
@@ -239,7 +239,7 @@ class CardOverlay:
                            fill=accent, tags="badge")
         if divider_y is not None:
             canvas.create_line(left+geo.pad, divider_y, right-geo.pad, divider_y,
-                               fill=BORDER_SUBTLE, tags="badge")
+                               fill="#3F5261", tags="badge")
         for x, dx in ((left, geo.pad), (right, -geo.pad)):
             for y, dy in ((top, geo.pad), (bottom, -geo.pad)):
                 canvas.create_line(x+dx, y, x, y, x, y+dy, fill=accent, width=b, tags="badge")

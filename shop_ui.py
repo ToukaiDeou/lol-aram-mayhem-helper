@@ -12,6 +12,7 @@ from ui_theme import (AK_GREEN, BG_CARD, BG_DEEP, BG_HEADER, BORDER_ACCENT, BORD
 class ShopWindow(Hud):
     def __init__(self, app):
         super().__init__(app.root)
+        self.win.attributes("-alpha", .95)
         self.app = app
         self.icons = Icons(app.settings_path.parent / "item_icons")
         self.photos = {}

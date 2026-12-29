@@ -290,6 +290,8 @@ class TeamGuiTests(unittest.TestCase):
         self.assertIn("小橘", texts(h.draft))
         self.assertIn("2480 高分", texts(h.draft, "seat0"))
         self.assertIn("战绩隐藏", texts(h.draft, "seat4"))
+        self.assertTrue(h.draft.layered)
+        self.assertEqual(h.draft.render_frame().size, (h.draft.width, h.draft.height))
         h.toggle()
         self.assertFalse(h.visible)
         h.toggle()

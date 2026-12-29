@@ -28,6 +28,10 @@ def metric(value):
 class ScoreWindow(Hud):
     timer = None
 
+    def __init__(self, root):
+        super().__init__(root)
+        self.win.attributes("-alpha", .95)
+
     def show(self, report, timed=False):
         self.cancel()
         self.report = report
