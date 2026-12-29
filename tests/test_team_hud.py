@@ -12,7 +12,7 @@ from card_overlay import KEY, PASSIVE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX
 from lcu_client import Player, State, select_state
 from mmr_estimator import Estimate
 from overlay_app import App
-from team_hud import dock, draft_boxes, foreground_team, preferences
+from team_hud import SELF_INK, dock, draft_boxes, foreground_team, preferences
 
 
 class WindowTests(unittest.TestCase):
@@ -91,7 +91,7 @@ class WindowTests(unittest.TestCase):
 
 def texts(hud, tag="all"):
     c = hud.canvas
-    return [c.itemcget(i, "text") for i in c.find_withtag(tag) if c.type(i) == "text"]
+    return [c.itemcget(i, "text") for i in c.find_withtag(tag) if c.type(i) == "text" and "shadow" not in c.gettags(i)]
 
 
 class TeamGuiTests(unittest.TestCase):
@@ -150,8 +150,12 @@ class TeamGuiTests(unittest.TestCase):
             self.root.update()
             self.assertEqual((d.win.winfo_rootx(), d.win.winfo_rooty()), (-width, 87))
             self.assertEqual((d.win.winfo_width(), d.win.winfo_height()), (width, client.height))
-            self.assertEqual(d.canvas.coords(d.canvas.find_withtag("seat0")[0])[:2],
-                             list(draft_boxes(width, client.height)[1][0][:2]))
+            summary, seats = draft_boxes(width, client.height)
+            for tag, (x, y, _, b) in [("summary", summary), *[(f"seat{i}", box) for i, box in enumerate(seats)]]:
+                items = d.canvas.find_withtag(tag)
+                self.assertTrue(all(d.canvas.type(i) == "text" for i in items))
+                first = next(i for i in items if "shadow" not in d.canvas.gettags(i))
+                self.assertEqual(d.canvas.coords(first), [x, (y+b)//2])
             ids = d.canvas.find_all()
             self.front.return_value = (123, replace(client, left=0))
             h.sync()
@@ -169,10 +173,13 @@ class TeamGuiTests(unittest.TestCase):
             summary, seats = draft_boxes(w, height)
             for tag, box in [("summary", summary), *[(f"seat{i}", b) for i, b in enumerate(seats)]]:
                 for item in c.find_withtag(tag):
-                    if c.type(item) == "text":
-                        l, t, r, b = c.bbox(item)
-                        self.assertTrue(box[0] <= l < r <= box[2] and box[1] <= t < b <= box[3],
-                                        (w, tag, box, c.bbox(item)))
+                    self.assertEqual(c.type(item), "text")
+                    l, t, r, b = c.bbox(item)
+                    # Tk includes a one-pixel bearing on both sides of the ink.
+                    shadow = "shadow" in c.gettags(item)
+                    self.assertTrue(box[0]-1-shadow <= l < r <= box[2]
+                                    and box[1]-shadow <= t < b <= box[3]+2*shadow,
+                                    (w, tag, box, c.bbox(item)))
             self.assertIn("40连胜", "".join(texts(h.draft, "seat0")))
 
     def test_progressive_history_and_hidden(self):
@@ -207,7 +214,9 @@ class TeamGuiTests(unittest.TestCase):
             self.assertEqual([j for j in range(5) if d.canvas.find_withtag(f"seat{j}") != ids[j]], [i])
             self.assertIn(f"{2100+cell} 中分", texts(d, f"seat{i}"))
         self.assertIn("2连败", "".join(texts(d, "seat3")))
-        self.assertEqual(d.canvas.itemcget(d.canvas.find_withtag("seat3")[0], "outline"), "#9C844B")
+        for i in range(5):
+            colors = [d.canvas.itemcget(item, "fill") for item in d.canvas.find_withtag(f"seat{i}")]
+            self.assertEqual(SELF_INK in colors, i == 3)
 
     def test_alt_t_across_game_and_reset(self):
         a, h = self.app, self.hud

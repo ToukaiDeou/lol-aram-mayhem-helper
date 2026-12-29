@@ -84,7 +84,8 @@ def row_status(e):
     return f"{e.games}局{streak}"
 
 
-DRAFT_INK = {"high": "#F0C860", "mid": "#3CC8E8", "casual": "#A6B0BC", "all": "#A6B0BC"}
+DRAFT_INK = {"high": "#FFE074", "mid": "#5CE1FF", "casual": "#DCE4EC", "all": "#DCE4EC"}
+SELF_INK = "#FFF1A8"
 
 
 def draft_boxes(width, height):
@@ -119,34 +120,31 @@ class DraftHud(Hud):
             self.fonts[size] = font.Font(self.canvas, family=FONT_FAMILY, size=-size)
         return self.fonts[size]
 
-    def strip_text(self, tag, box, tier, parts, me=False):
-        key = tier, parts, me
-        if self.drawn.get(tag) == key:
+    def strip_text(self, tag, box, parts):
+        if self.drawn.get(tag) == parts:
             return
-        self.drawn[tag] = key
+        self.drawn[tag] = parts
         c = self.canvas
         c.delete(tag)
         x, y, right, bottom = box
-        pad = max(4, self.px(7))
-        available = right-x-2*pad
+        available = right-x-2
         if self.scale < .75:
             parts = [(s.replace(" · ", "·"), color) for s, color in parts]
         # Negative Tk sizes are physical pixels, independent of desktop DPI.
-        for size in range(max(10, self.px(13)), 5, -1):
+        for size in range(max(10, self.px(14)), 5, -1):
             face = self.face(size)
             length = sum(face.measure(s) for s, _ in parts)
             if length <= available and face.metrics("linespace") <= bottom-y:
                 break
-        edge = "#9C844B" if me else "#30434A"
-        end = min(right, x+length+pad*2)
-        c.create_rectangle(x, y, end-1, bottom-1, outline=edge, fill="#0B1117", tags=tag)
-        c.create_rectangle(x, y+1, x+max(2, self.px(2)), bottom-1, outline="",
-                           fill=DRAFT_INK[tier], tags=tag)
-        cursor = x+pad
-        for text, color in parts:
-            c.create_text(cursor, (y+bottom)//2, anchor="w", text=text, fill=color,
-                          font=face, tags=tag)
-            cursor += face.measure(text)
+        # Draw every offset first, so a shadow can never cover an adjacent run.
+        for dx, dy in ((0, 2), (-1, 0), (1, 0), (0, -1), (0, 1), (0, 0)):
+            cursor = x
+            shadow = (dx, dy) != (0, 0)
+            for text, color in parts:
+                c.create_text(cursor+dx, (y+bottom)//2+dy, anchor="w", text=text,
+                              fill="#05080C" if shadow else color, font=face,
+                              tags=(tag, "shadow") if shadow else (tag,))
+                cursor += face.measure(text)
 
     def preview(self, names, frame=None):
         c = self.canvas
@@ -184,8 +182,7 @@ class DraftHud(Hud):
             self.preview(names, frame)
         summary, seats = draft_boxes(w, h)
         for tag, box in [("summary", summary), *[(f"seat{i}", b) for i, b in enumerate(seats)]]:
-            tier, parts, me = self.drawn[tag]
-            layered_hud.draw_strip(frame, box, parts, DRAFT_INK[tier], me, self.scale)
+            layered_hud.draw_strip(frame, box, self.drawn[tag], self.scale)
         return frame
 
     def show(self, client, rows, demo=False):
@@ -226,22 +223,22 @@ class DraftHud(Hud):
     def paint(self, rows, w, h):
         summary, seats = draft_boxes(w, h)
         score, tier, count = team_summary([row[3] for row in rows])
-        self.strip_text("summary", summary, tier, (
-            ("海斗均分 ", "#D2C4A4"), (f"{score if count else '—'} · {TIERS[tier][0]}", DRAFT_INK[tier]),
-            (f" · {count}/5", "#B4BEC7")))
+        self.strip_text("summary", summary, (
+            ("海斗均分 ", "#FFEBC0"), (f"{score if count else '—'} · {TIERS[tier][0]}", DRAFT_INK[tier]),
+            (f" · {count}/5", "#DCE4EC")))
         for i, box in enumerate(seats):
             me, _, _, e = rows[i] if i < len(rows) else (False, "", "", None)
             tier = band(e.score) if e and e.score is not None else "all"
-            ink = DRAFT_INK[tier]
+            ink = SELF_INK if me else DRAFT_INK[tier]
             if e and e.games and e.score is not None:
                 parts = [(f"{e.score} {TIERS[tier][0]}", ink),
-                         (f" · {e.wins/e.games:.0%} · {e.games}局", "#D1D9DC")]
+                         (f" · {e.wins/e.games:.0%} · {e.games}局", "#F0F4F8")]
                 if e.streak:
-                    parts.append((f" {abs(e.streak)}连胜", "#85D6AD") if e.streak > 0
-                                 else (f" {-e.streak}连败", "#EC9479"))
+                    parts.append((f" {abs(e.streak)}连胜", "#7EF2B5") if e.streak > 0
+                                 else (f" {-e.streak}连败", "#FF967D"))
             else:
                 parts = [(row_status(e) if e else "等待队友…", ink)]
-            self.strip_text(f"seat{i}", box, tier, parts, me)
+            self.strip_text(f"seat{i}", box, parts)
 
 
 class TeamHud:

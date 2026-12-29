@@ -5,7 +5,7 @@ from functools import lru_cache
 import os
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from card_overlay import PASSIVE, WS_EX_LAYERED, handle, style
 from shop_capture import BitmapInfoHeader
@@ -77,52 +77,46 @@ def face(size, bold=False):
     raise OSError("No suitable Chinese font")
 
 
-def draw_strip(frame, box, parts, accent, me, scale):
-    """All ink is fitted to the original client box. Only the shadow extends below it."""
+def draw_strip(frame, box, parts, scale):
+    """Fit hinted glyphs to the ID column, letting their shadow fade outside it."""
     x, y, right, bottom = box
     h = bottom-y
-    pad = max(4, round(7*scale))
     if scale < .75:
         parts = [(s.replace(" · ", "·"), color) for s, color in parts]
-    for size in range(max(9, round(13*scale)), 3, -1):
+    for size in range(max(9, round(14*scale)), 3, -1):
         runs = [(s, color, face(size, i == 0)) for i, (s, color) in enumerate(parts)]
         lengths = [font.getlength(s) for s, _, font in runs]
         bounds = [font.getbbox(s, anchor="ls") for s, _, font in runs]
         top, low = min(b[1] for b in bounds), max(b[3] for b in bounds)
-        w = round(sum(lengths))+2*pad
-        if w <= right-x and low-top <= h-3:
+        if sum(lengths) <= right-x-2 and low-top <= h-4:
             break
-    w = min(w, right-x)
-    # Supersample the small silhouette, keeping glyphs hinted at physical size.
-    factor = 4
-    shape = Image.new("RGBA", (factor*w, factor*h))
-    pen = ImageDraw.Draw(shape)
-    edge = (227, 191, 116, 230) if me else (123, 148, 157, 153)
-    pen.rounded_rectangle((0, 0, shape.width-1, shape.height-1), max(6, round(12*scale)),
-                          fill=(7, 16, 24, 202), outline=edge, width=factor)
-    pen.rounded_rectangle((0, 2*factor, 2*factor-1, shape.height-2*factor-1), factor, fill=accent)
-    shape = shape.resize((w, h), Image.Resampling.LANCZOS)
-    # Limit shadows to the outside so the center keeps its intended opacity.
-    mask = Image.new("L", (w+8, h+8))
-    mask.paste(125, (4, 6, w+4, h+6))
-    shadow = Image.new("RGBA", mask.size)
-    mask = mask.filter(ImageFilter.GaussianBlur(1.6))
-    ImageDraw.Draw(mask).rectangle((4, 4, w+3, h+3), fill=0)
-    shadow.putalpha(mask)
-    frame.alpha_composite(shadow, (x-4, y-4))
-    ink = Image.new("RGBA", (w, h))
-    pen = ImageDraw.Draw(ink)
-    pen.line((1, 3, 1, h-4), fill=(*ImageColor.getrgb(accent), 130), width=3)
-    if me:
-        pen.line((3, 1, w-4, 1), fill=(255, 215, 140, 68))
-    glow = ink.filter(ImageFilter.GaussianBlur(2))
-    glow.putalpha(ImageChops.multiply(glow.getchannel("A"), shape.getchannel("A")))
-    shape.alpha_composite(glow)
-    ink = Image.new("RGBA", (w, h))
-    pen = ImageDraw.Draw(ink)
-    cursor, baseline = pad, round((h-top-low)/2)
+
+    # Keep a transparent margin beyond Pillow's entire blur kernel. Drawing the
+    # ink separately prevents the stroke from replacing antialiased edge pixels.
+    radius = 1.25*scale
+    margin = 4 + round(4*radius)
+    size = (right-x + 2*margin, h + 2*margin)
+    ink = Image.new("RGBA", size)
+    outline = Image.new("L", size)
+    pen, mask = ImageDraw.Draw(ink), ImageDraw.Draw(outline)
+    cursor, baseline = margin, margin + round((h-top-low)/2)
     for (text, color, font), length in zip(runs, lengths):
-        pen.text((round(cursor), baseline), text, font=font, fill=color, anchor="ls")
+        pos = round(cursor), baseline
+        mask.text(pos, text, font=font, fill=255, stroke_width=1, anchor="ls")
+        pen.text(pos, text, font=font, fill=color, anchor="ls")
         cursor += length
-    shape.alpha_composite(ink)
-    frame.alpha_composite(shape, (x, y))
+
+    # Compensate for the varying left bearing of the first digit or ideograph.
+    visible = ink.getchannel("A").point(lambda a: 255 if a >= 128 else 0).getbbox()
+    if not visible:
+        return
+    origin = x-visible[0], y-margin
+    shadow = Image.new("RGBA", size)
+    shadow.putalpha(outline.filter(ImageFilter.GaussianBlur(radius)).point(lambda a: max(0, a-5)*.55))
+    frame.alpha_composite(shadow, origin)
+    shadow.putalpha(outline.point(lambda a: a*.60))
+    frame.alpha_composite(shadow, (origin[0], origin[1]+1))
+    stroke = Image.new("RGBA", size, "#05080C")
+    stroke.putalpha(outline.point(lambda a: a*.92))
+    frame.alpha_composite(stroke, origin)
+    frame.alpha_composite(ink, origin)
