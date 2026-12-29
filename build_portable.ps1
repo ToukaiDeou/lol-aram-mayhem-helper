@@ -29,7 +29,7 @@ if (!$Version) {
     if ($Tags.Count -ne 1 -or $Dirty) { throw 'Use a clean vX.Y tag for release or specify -Version for a local build.' }
     $Version = $Tags[0]
 }
-$ProgramVersion = 'v1.8.1'
+$ProgramVersion = 'v1.9'
 if (!$Dirty -and ($Tags -ccontains $Version) -and ($Version -cne $ProgramVersion -or !(Select-String -LiteralPath (Join-Path $ProjectDir 'portable_update.py') -SimpleMatch ('VERSION = "' + $ProgramVersion + '"')))) {
     throw 'Build tag must match the portable updater version'
 }

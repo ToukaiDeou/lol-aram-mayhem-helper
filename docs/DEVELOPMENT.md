@@ -8,8 +8,8 @@
 - **核心模块**：
   - `overlay_app.py` / `ui_theme.py` / `hud_ui.py`：主面板与 PRTS 工业战术视觉系统
   - `lcu_client.py` / `runtime.py` / `mmr_estimator.py`：LCU / Live Client Data（`127.0.0.1:2999`）监听与隐藏分估算
-  - `team_hud.py`：选人席位标签与局内队伍战绩浮窗，复用选人查询结果
-  - `augment_scanner.py` / `winrt_ocr.ps1` / `card_overlay.py`：海斗选卡 OCR 识别与卡下穿透徽章
+  - `team_hud.py` / `layered_hud.py` 复用选人查询结果。Pillow 绘制 RGBA，预乘为 BGRA 后通过 UpdateLayeredWindow 呈现，失败时恢复 Tk 色键。
+  - `augment_scanner.py` / `ocr_worker/` / `card_overlay.py` 负责本地 WinRT OCR 与卡下穿透徽章。
   - `playstyles.py` / `recommender.py`：173 位英雄流派体系与差异化海克斯推荐
   - `shop.py` / `shop_ui.py`：商店 CV 快筛 + WinRT OCR 上下栏语义终审与出装侧栏
   - `post_game.py` / `post_game_ui.py`：赛后多源结算解析与战犯统计弹窗
@@ -17,6 +17,8 @@
   - `tft_data.py` / `tft_guide.py` / `tft_scanner.py`：云顶之弈（标准 / 双人）攻略与符文识别
   - `game_version.py` / `data_engine.py` / `data_updates.py` / `cache_storage.py`：版本检测与离线快照热更新
   - `portable_update.py` / `launcher/`：便携版 GitHub Release 校验与热更新器
+
+源码运行前可用 `pwsh -NoProfile -File ./ocr_worker/build.ps1` 编译工作进程。编译使用系统 .NET Framework 4 的 csc 和 WinMetadata，生成的 `assets/WinRTOcrWorker.exe` 不入库。缺失或启动失败时自动回退到 `winrt_ocr.ps1`。批量请求和响应都是 UTF-8 单行 JSON，`images` 为 Base64 PNG 数组，`texts` 按图片顺序保留文字和换行。
 
 ## 2. 运行回归测试
 
@@ -26,6 +28,7 @@
 $env:PYTHONUTF8 = '1'
 $env:LOCALAPPDATA = Join-Path $env:TEMP ('mayhem-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $env:LOCALAPPDATA | Out-Null
+pwsh -NoProfile -File ./ocr_worker/build.ps1
 python -m unittest discover -v
 ```
 
@@ -38,12 +41,13 @@ python -m unittest tests.test_tft.TFTWinRTTests.test_public_chinese_gameplay_cap
 
 ## 3. 构建独立便携版与冒烟验收
 
-`build_portable.ps1` 使用临时虚拟环境安装打包依赖并编译 `PortableUpdate.exe`（Windows .NET Framework 4 `csc`），完成后自动清理临时环境，并在新包通过校验后将 `dist/` 中的旧版本 ZIP 移入回收站（如需保留旧包可加 `-KeepOldZips`）：
+`build_portable.ps1` 在临时虚拟环境安装打包依赖，重新编译更新器与 OCR 工作进程。工作进程必须放在 `assets/` 下，旧更新器会拒绝未知的顶层文件。正式构建成功后会将旧 ZIP 移入回收站。请事先在仓库外暂存上版 ZIP，供跨版本验收使用。
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File ./build_portable.ps1
-./tests/smoke_portable.ps1 -Archive './dist/LOL海克斯大乱斗助手_便携版_v1.8.1.zip'
-Get-FileHash -Algorithm SHA256 './dist/LOL海克斯大乱斗助手_便携版_v1.8.1.zip'
+./tests/smoke_portable.ps1
+./tests/smoke_portable.ps1 -FromArchive "$env:TEMP/LOL海克斯大乱斗助手_便携版_v1.8.1.zip"
+Get-FileHash -Algorithm SHA256 './dist/LOL海克斯大乱斗助手_便携版_v1.9.zip'
 ```
 
 ## 4. Git 与 GitHub 发版规范
@@ -57,7 +61,7 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push --atomic origin main refs/tags/vX.Y.Z
 ```
 
-4. 在 GitHub Releases 创建正式版（非 draft / prerelease），上传便携 ZIP，下载文件名需遵循 `LOL-ARAM-Mayhem-Helper_Portable_vX.Y.Z.zip` 以兼容程序内置的一键热更新校验。
+4. 在 GitHub Releases 建立草稿，上传 `LOL-ARAM-Mayhem-Helper_Portable_v1.9.zip`，核对文件名、字节数与 SHA-256 后发布为正式版。跨版本测试从 Git 读取 v1.8.1 更新器源码，仅用本地 ZIP 模拟网络响应，再运行旧便携包内的更新器验证替换和重启。
 
 ## 5. 数据口径与诊断排查
 
